@@ -750,7 +750,6 @@ class CrystalViewer:
         show_intercepts = tk.BooleanVar(value=True)
         show_title      = tk.BooleanVar(value=True)
         show_info       = tk.BooleanVar(value=True)
-        show_shadows    = tk.BooleanVar(value=True)
 
         ttk.Label(body, text="Scene Elements", font=(FONT_FAMILY, 9, 'bold')).grid(
             row=6, column=0, columnspan=3, sticky='w', pady=(0, 4))
@@ -761,7 +760,6 @@ class CrystalViewer:
             ('Intercept points', show_intercepts),
             ('HKL title',        show_title),
             ('Info box',         show_info),
-            ('Atom shadows',     show_shadows),
         ]):
             ttk.Checkbutton(chk_frame, text=lbl, variable=var).grid(
                 row=idx // 3, column=idx % 3, sticky='w', padx=(0, 18), pady=2)
@@ -789,7 +787,6 @@ class CrystalViewer:
                 'show_intercepts': show_intercepts.get(),
                 'show_title':      show_title.get(),
                 'show_info':       show_info.get(),
-                'show_shadows':    show_shadows.get(),
             })
             dlg.destroy()
 
@@ -818,7 +815,6 @@ class CrystalViewer:
         _show_intercepts = opts.get('show_intercepts', True)
         _show_title      = opts.get('show_title',      True)
         _show_info       = opts.get('show_info',       True)
-        _show_shadows    = opts.get('show_shadows',    True)
 
         a         = self.crystal.a
         h, k, l   = self.current_miller
@@ -1005,11 +1001,6 @@ class CrystalViewer:
             for pt, c, s in zip(structure_data['points'],
                                 structure_data['colors'],
                                 structure_data['sizes']):
-                # ambient-occlusion fake shadow projected onto cell floor
-                if _show_shadows:
-                    ax.scatter(pt[0]+ox, pt[1]+oy, oz,
-                               c='#000000', s=s * 2.2, alpha=0.07,
-                               edgecolors='none', depthshade=False, marker='o')
                 # soft glow halo behind each atom
                 ax.scatter(pt[0]+ox, pt[1]+oy, pt[2]+oz,
                            c=c, s=s * 3.5, alpha=0.12,
