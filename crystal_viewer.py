@@ -708,7 +708,7 @@ class CrystalViewer:
         # ── Save-to row ───────────────────────────────────────────────────
         ttk.Label(dlg, text="Save to:", font=(FONT_FAMILY, 10, 'bold')).grid(
             row=2, column=0, sticky='w', padx=14, pady=4)
-        folder_var = tk.StringVar(value=os.path.expanduser('~'))
+        folder_var = tk.StringVar(value=os.getcwd())
         ttk.Entry(dlg, textvariable=folder_var, width=26).grid(
             row=2, column=1, sticky='ew', padx=(6, 4), pady=4)
         ttk.Button(dlg, text="…", width=3, bootstyle='secondary-outline',
@@ -903,14 +903,14 @@ class CrystalViewer:
                 intercept_pts.append((0.0, 0.0, zi, f'z={zi:.2f}Å', sc['axis_z']))
 
         for px, py, pz, lbl, ax_col in intercept_pts:
-            # outer glow ring
-            ax.scatter(px, py, pz, c=plane_col, s=220, marker='D',
+            # marker in axis color so it doesn't blend with the plane
+            ax.scatter(px, py, pz, c=ax_col, s=260, marker='P',
                        edgecolors='white', linewidth=2.0, depthshade=False, zorder=10)
-            ax.scatter(px, py, pz, c='white', s=60, marker='D',
+            ax.scatter(px, py, pz, c='white', s=65, marker='o',
                        edgecolors='none', depthshade=False, zorder=11)
             offset = a * 0.10
             ax.text(px + offset, py + offset, pz + offset, lbl,
-                    color=plane_col, fontsize=8, fontweight='bold',
+                    color=ax_col, fontsize=8.5, fontweight='bold',
                     ha='left', va='bottom')
 
         # ── Bravais atoms ─────────────────────────────────────────────────────
@@ -1264,12 +1264,12 @@ class CrystalViewer:
                         zi = a / l
                         ipts.append((0.0, 0.0, zi, f'{zi:.2f} Å', sc['axis_z']))
                     for px, py, pz, lbl, ax_col in ipts:
-                        # glow halo
-                        self.ax.scatter(px, py, pz, c=color, s=320, marker='*',
-                                        edgecolors=ax_col, linewidth=2.5,
+                        # outer ring in axis color
+                        self.ax.scatter(px, py, pz, c=ax_col, s=340, marker='P',
+                                        edgecolors='white', linewidth=2.0,
                                         depthshade=False, zorder=10)
                         # bright centre dot
-                        self.ax.scatter(px, py, pz, c='white', s=80, marker='o',
+                        self.ax.scatter(px, py, pz, c='white', s=70, marker='o',
                                         edgecolors='none', depthshade=False, zorder=11)
                         off = a * 0.13
                         self.ax.text(px + off, py + off, pz + off, lbl,
