@@ -12,8 +12,10 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 import os
 import tkinter as tk
-from tkinter import ttk, messagebox
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from tkinter import messagebox
+import ttkbootstrap as ttk
+from ttkbootstrap.constants import *
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 from crystal_structures import CrystalStructures
 from miller_indices import MillerIndices
@@ -22,7 +24,7 @@ from config import (
     WINDOW_SIZE, FIGURE_SIZE, DPI, MIN_WINDOW_SIZE,
     MODERN_COLORS, GUI_THEME, GUI_COLORS, FONT_FAMILY, FONT_SIZES, FONT_WEIGHTS,
     ATOM_STYLES, PLANE_COLORS, PLANE_STYLES, MILLER_PLANE_CATEGORIES,
-    VISUALIZATION_STYLES, CRYSTAL_INFO
+    VISUALIZATION_STYLES, CRYSTAL_INFO, SCENE_DARK, SCENE_LIGHT
 )
 
 
@@ -42,9 +44,23 @@ class CrystalViewer:
         # Multiple plane support (optional)
         self.active_planes = []  # List of [h,k,l] for multiple planes
         self.max_planes = 3      # Maximum number of simultaneous planes
+        # Ordered palette for multi-plane coloring (same order as PLANE_COLORS)
         self.plane_colors = list(PLANE_COLORS.values())
         self.show_multiple_planes = False  # Default: single plane mode
-        
+        self.plane_alpha = 0.35             # Miller plane surface opacity
+        self.scene_dark  = False             # 3-D scene theme (True=dark, False=light)
+
+        # 3-D interaction state
+        self._cur_elev        = DEFAULT_VIEWING_ANGLES['elev']
+        self._cur_azim        = DEFAULT_VIEWING_ANGLES['azim']
+        self._cur_dist        = 10.0
+        self._drag_start      = None   # (x, y) Tk pixels at press
+        self._drag_elev0      = 0.0
+        self._drag_azim0      = 0.0
+        self._last_xy         = (0, 0)
+        self._inertia_vel     = [0.0, 0.0]
+        self._inertia_id      = None
+
         # Display options
         self.show_unit_cell = True
         self.show_coordinate_system = True
@@ -55,462 +71,475 @@ class CrystalViewer:
         self.setup_main_window()
         
     def setup_main_window(self):
-        """Create the main Tkinter window with modern design."""
-        self.root = tk.Tk()
-        self.root.title("🧬 Crystal Structure & Miller Indices Visualizer")
+        """Create the main ttkbootstrap window."""
+        self.root = ttk.Window(themename='darkly')
+        self.root.title("Crystal Structure & Miller Indices Visualizer")
         self.root.geometry(WINDOW_SIZE)
         self.root.minsize(*MIN_WINDOW_SIZE)
-        self.root.configure(bg=GUI_THEME['bg_primary'])
-        
-        # Configure modern styling
+
         self.setup_modern_styling()
-        
-        # Create layout components
         self.create_layout()
         self.create_plot_area()
         self.create_control_panels()
-        
-        # Initial visualization
-        self.update_visualization()
     
     def setup_modern_styling(self):
-        """Configure modern styling and themes for the application."""
-        # Configure font fallbacks
-        self.primary_font = ('SF Pro Display', FONT_SIZES['body'], 'normal')
-        self.heading_font = ('SF Pro Display', FONT_SIZES['heading'], FONT_WEIGHTS['semibold'])
-        self.title_font = ('SF Pro Display', FONT_SIZES['title'], FONT_WEIGHTS['bold'])
-        
-        # Try to use system fonts, fallback to cross-platform alternatives
-        try:
-            self.root.option_add('*Font', self.primary_font)
-        except:
-            self.primary_font = ('Segoe UI', FONT_SIZES['body'], 'normal')
-            self.heading_font = ('Segoe UI', FONT_SIZES['heading'], FONT_WEIGHTS['semibold'])
-            self.title_font = ('Segoe UI', FONT_SIZES['title'], FONT_WEIGHTS['bold'])
-        
+        """Configure fonts and minimal ttk overrides (ttkbootstrap handles theming)."""
+        import tkinter.font as tkfont
+        _available = tkfont.families()
+        F = next((f for f in ['Inter', 'Ubuntu', 'Cantarell', 'DejaVu Sans', 'Arial']
+                  if f in _available), 'TkDefaultFont')
+        self._F = F
+        self.primary_font  = (F, FONT_SIZES['body'],    'normal')
+        self.heading_font  = (F, FONT_SIZES['heading'], 'bold')
+        self.title_font    = (F, FONT_SIZES['title'],   'bold')
+        self.small_font    = (F, FONT_SIZES['small'],   'normal')
+        self.tiny_font     = (F, FONT_SIZES['tiny'],    'normal')
+
+        # Use the ttkbootstrap Style object — do NOT call theme_use() here,
+        # that would overwrite the 'darkly' theme set in setup_main_window.
+        self.style = ttk.Style()
+
+        # Global font override
+        self.style.configure('.', font=(F, FONT_SIZES['small']))
+
+        # Preset buttons (small, muted)
+        self.style.configure('Preset.TButton',
+            font=(F, FONT_SIZES['tiny'], 'normal'), padding=[2, 5])
+
     def create_layout(self):
-        """Create the modern layout structure with improved visual hierarchy."""
-        # Modern title bar with gradient-like effect
-        title_frame = tk.Frame(self.root, bg=GUI_THEME['button_primary'], height=80)
-        title_frame.pack(fill=tk.X, padx=8, pady=(8, 4))
-        title_frame.pack_propagate(False)
-        
-        title_label = tk.Label(
-            title_frame, 
-            text="🧬 Crystal Structure & Miller Indices Visualizer", 
-            font=self.title_font,
-            fg=GUI_THEME['text_inverse'], 
-            bg=GUI_THEME['button_primary']
-        )
-        title_label.pack(pady=20)
-        
-        # Main content area with modern spacing
-        self.main_frame = tk.Frame(self.root, bg=GUI_THEME['bg_primary'])
-        self.main_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-        
-        # Left panel (controls) with modern card design
-        self.left_panel = tk.Frame(
-            self.main_frame, 
-            bg=GUI_THEME['bg_secondary'], 
-            width=380,
-            relief=tk.FLAT,
-            bd=0
-        )
-        self.left_panel.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
-        self.left_panel.pack_propagate(False)
-        
-        # Right panel (plot) with subtle border
-        self.right_panel = tk.Frame(
-            self.main_frame, 
-            bg=GUI_THEME['bg_secondary'],
-            relief=tk.FLAT,
-            bd=1
-        )
+        """Header strip + scrollable sidebar + plot area."""
+        # ── Header ──────────────────────────────────────────────────────
+        header = ttk.Frame(self.root, bootstyle='primary')
+        header.pack(fill=tk.X)
+
+        ttk.Label(header,
+            text="  ◆  Crystal Structure & Miller Indices Visualizer",
+            font=self.heading_font, bootstyle='inverse-primary'
+        ).pack(side=tk.LEFT, padx=16, pady=11)
+
+        self.structure_badge = ttk.Label(header, text="Simple Cubic (SC)",
+            font=self.small_font, bootstyle='inverse-primary')
+        self.structure_badge.pack(side=tk.RIGHT, padx=16, pady=11)
+
+        # ── Main content ─────────────────────────────────────────────────
+        self.main_frame = ttk.Frame(self.root)
+        self.main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Left sidebar
+        sidebar_outer = ttk.Frame(self.main_frame, width=310)
+        sidebar_outer.pack(side=tk.LEFT, fill=tk.Y)
+        sidebar_outer.pack_propagate(False)
+
+        self._sidebar_canvas = tk.Canvas(sidebar_outer,
+            highlightthickness=0, width=302,
+            bg=self.style.colors.bg)
+        sb = ttk.Scrollbar(sidebar_outer, orient=tk.VERTICAL,
+                           command=self._sidebar_canvas.yview)
+        self._sidebar_canvas.configure(yscrollcommand=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._sidebar_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.left_panel = ttk.Frame(self._sidebar_canvas)
+        self._sidebar_window = self._sidebar_canvas.create_window(
+            (0, 0), window=self.left_panel, anchor='nw')
+
+        self.left_panel.bind('<Configure>',
+            lambda e: self._sidebar_canvas.configure(
+                scrollregion=self._sidebar_canvas.bbox('all')))
+        self._sidebar_canvas.bind('<Configure>',
+            lambda e: self._sidebar_canvas.itemconfig(
+                self._sidebar_window, width=e.width))
+
+        def _on_scroll(e):
+            # Don't scroll the sidebar when the pointer is over the 3-D canvas
+            if hasattr(self, 'canvas') and e.widget is self.canvas.get_tk_widget():
+                return
+            self._sidebar_canvas.yview_scroll(
+                -1 * (e.delta // 120 or (1 if e.num == 4 else -1)), 'units')
+        self._sidebar_canvas.bind_all('<MouseWheel>', _on_scroll)
+        self._sidebar_canvas.bind_all('<Button-4>',
+            lambda e: None if (hasattr(self, 'canvas') and e.widget is self.canvas.get_tk_widget())
+                      else self._sidebar_canvas.yview_scroll(-1, 'units'))
+        self._sidebar_canvas.bind_all('<Button-5>',
+            lambda e: None if (hasattr(self, 'canvas') and e.widget is self.canvas.get_tk_widget())
+                      else self._sidebar_canvas.yview_scroll( 1, 'units'))
+
+        # Right plot panel
+        self.right_panel = ttk.Frame(self.main_frame)
         self.right_panel.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
-        
+
     def create_plot_area(self):
-        """Create the matplotlib plot area with modern styling."""
-        # Create figure with modern styling
-        self.fig = plt.Figure(
-            figsize=FIGURE_SIZE, 
-            dpi=DPI, 
-            facecolor=GUI_THEME['bg_secondary'],
-            edgecolor='none'
-        )
+        """Matplotlib 3D canvas — no toolbar."""
+        bg = self.style.colors.bg
+        self.fig = plt.Figure(figsize=FIGURE_SIZE, dpi=DPI,
+                              facecolor=bg, edgecolor='none')
         self.ax = self.fig.add_subplot(111, projection='3d')
-        
-        # Apply modern plot styling
-        self.ax.set_facecolor(GUI_THEME['bg_secondary'])
-        self.fig.patch.set_facecolor(GUI_THEME['bg_secondary'])
-        
-        # Create canvas with improved integration
+        self.ax.set_facecolor(bg)
+        self.fig.patch.set_facecolor(bg)
+        self.fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.right_panel)
         self.canvas.draw()
-        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
-        
-        # Add matplotlib toolbar with custom styling
-        toolbar = NavigationToolbar2Tk(self.canvas, self.right_panel)
-        toolbar.update()
-        
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        self._setup_mouse_interaction()
+
     def create_control_panels(self):
-        """Create the control panels for crystal structures and Miller indices."""
+        """Single scrollable panel — all sections flow vertically."""
         self.create_crystal_controls()
         self.create_miller_controls()
         self.create_visualization_controls()
-        
-    def create_crystal_controls(self):
-        """Create modern crystal structure selection controls."""
-        # Modern section header
-        crystal_frame = tk.LabelFrame(
-            self.left_panel, 
-            text="🧬 Crystal Structures", 
-            font=self.heading_font,
-            bg=GUI_THEME['bg_secondary'], 
-            fg=GUI_THEME['text_primary'],
-            relief=tk.FLAT,
-            bd=0,
-            labelanchor='n'
-        )
-        crystal_frame.pack(fill=tk.X, padx=15, pady=(15, 8))
-        
-        # Modern structure selection buttons with enhanced styling
-        structures = [
-            ('Simple Cubic (SC)', 'simple_cubic', GUI_THEME['button_danger']),
-            ('Body-Centered (BCC)', 'bcc', GUI_THEME['button_primary']),
-            ('Face-Centered (FCC)', 'fcc', GUI_THEME['button_success'])
+
+    # ── Mouse interaction ───────────────────────────────────────────────────
+    def _setup_mouse_interaction(self):
+        """Replace matplotlib's default 3-D rotation with smooth custom handling."""
+        # Unhook matplotlib's built-in drag-to-rotate so it doesn't fight ours
+        self.ax.disable_mouse_rotation()
+
+        w = self.canvas.get_tk_widget()
+        w.bind('<ButtonPress-1>',   self._on_press)
+        w.bind('<B1-Motion>',       self._on_motion)
+        w.bind('<ButtonRelease-1>', self._on_release)
+        # Zoom via scroll wheel (Linux Button-4/5; Windows/Mac MouseWheel)
+        w.bind('<Button-4>',   lambda e: self._on_zoom(-1))
+        w.bind('<Button-5>',   lambda e: self._on_zoom(+1))
+        w.bind('<MouseWheel>', lambda e: self._on_zoom(-1 if e.delta > 0 else +1))
+
+    def _on_press(self, event):
+        # Cancel any running inertia
+        if self._inertia_id is not None:
+            self.root.after_cancel(self._inertia_id)
+            self._inertia_id = None
+        self._inertia_vel = [0.0, 0.0]
+        self._drag_start  = (event.x, event.y)
+        self._drag_elev0  = self._cur_elev
+        self._drag_azim0  = self._cur_azim
+        self._last_xy     = (event.x, event.y)
+
+    def _on_motion(self, event):
+        if self._drag_start is None:
+            return
+        dx = event.x - self._drag_start[0]
+        dy = event.y - self._drag_start[1]
+
+        # Track per-frame velocity for inertia (use last→current delta)
+        self._inertia_vel = [
+            event.x - self._last_xy[0],
+            event.y - self._last_xy[1],
         ]
-        
-        button_frame = tk.Frame(crystal_frame, bg=GUI_THEME['bg_secondary'])
-        button_frame.pack(fill=tk.X, padx=8, pady=8)
-        
-        for text, structure, color in structures:
-            btn = tk.Button(
-                button_frame, 
-                text=text, 
-                command=lambda s=structure: self.change_structure(s),
-                font=self.primary_font,
-                bg=color, 
-                fg=GUI_THEME['text_inverse'],
-                relief=tk.FLAT, 
-                bd=0, 
-                padx=20, 
-                pady=12,
-                cursor='hand2',
-                activebackground=self._darken_color(color),
-                activeforeground=GUI_THEME['text_inverse']
-            )
-            btn.pack(fill=tk.X, pady=4)
-            
-            # Add hover effects
-            self._add_hover_effect(btn, color)
-        
-        # Modern structure information display
-        info_frame = tk.Frame(crystal_frame, bg=GUI_THEME['bg_secondary'])
-        info_frame.pack(fill=tk.X, padx=8, pady=(8, 12))
-        
-        info_label = tk.Label(
-            info_frame,
-            text="Structure Information:",
-            font=(self.primary_font[0], FONT_SIZES['small'], FONT_WEIGHTS['medium']),
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_secondary']
-        )
-        info_label.pack(anchor=tk.W)
-        
-        self.structure_info = tk.Text(
-            info_frame, 
-            height=6, 
-            width=35, 
-            font=(self.primary_font[0], FONT_SIZES['small']),
-            bg=GUI_THEME['bg_tertiary'], 
-            fg=GUI_THEME['text_primary'],
-            relief=tk.FLAT, 
-            bd=0,
-            wrap=tk.WORD,
-            padx=12,
-            pady=8
-        )
-        self.structure_info.pack(fill=tk.X, pady=(4, 0))
-    
-    def _add_hover_effect(self, button, original_color):
-        """Add modern hover effects to buttons."""
-        def on_enter(event):
-            button.configure(bg=self._darken_color(original_color))
-            
-        def on_leave(event):
-            button.configure(bg=original_color)
-            
-        button.bind('<Enter>', on_enter)
-        button.bind('<Leave>', on_leave)
-    
-    def _darken_color(self, color):
-        """Darken a color for hover effects."""
-        # Simple darkening - in a real app you'd use proper color manipulation
-        color_map = {
-            GUI_THEME['button_primary']: MODERN_COLORS['primary_dark'],
-            GUI_THEME['button_success']: '#38a169',
-            GUI_THEME['button_danger']: '#e53e3e',
-            GUI_THEME['button_warning']: '#c05621'
-        }
-        return color_map.get(color, color)
-        
+        self._last_xy = (event.x, event.y)
+
+        SENS = 0.40   # degrees per pixel
+        self._cur_azim = self._drag_azim0 - dx * SENS
+        self._cur_elev = max(-89.0, min(89.0, self._drag_elev0 + dy * SENS))
+        self.ax.view_init(elev=self._cur_elev, azim=self._cur_azim)
+        self.canvas.draw_idle()
+
+    def _on_release(self, event):
+        if self._drag_start is None:
+            return
+        self._drag_start = None
+        # Launch inertia only if there is meaningful velocity
+        vx, vy = self._inertia_vel
+        if (vx ** 2 + vy ** 2) ** 0.5 > 1.5:
+            self._schedule_inertia()
+
+    def _schedule_inertia(self):
+        """Slowly decay rotation velocity after mouse release (globe-spin feel)."""
+        DECAY     = 0.86   # velocity multiplied each frame (~16 ms)
+        MIN_SPEED = 0.30   # stop when speed falls below this (px/frame)
+        SENS      = 0.40
+
+        vx, vy = self._inertia_vel
+        if (vx ** 2 + vy ** 2) ** 0.5 < MIN_SPEED:
+            self._inertia_vel = [0.0, 0.0]
+            self._inertia_id  = None
+            return
+
+        self._cur_azim -= vx * SENS
+        self._cur_elev  = max(-89.0, min(89.0, self._cur_elev + vy * SENS))
+        self.ax.view_init(elev=self._cur_elev, azim=self._cur_azim)
+        self.canvas.draw_idle()
+
+        self._inertia_vel = [vx * DECAY, vy * DECAY]
+        self._inertia_id  = self.root.after(16, self._schedule_inertia)
+
+    def _on_zoom(self, direction):
+        """Scroll-wheel zoom: direction +1 = zoom out, -1 = zoom in."""
+        factor = 1.12 if direction > 0 else 0.89
+        self._cur_dist = max(3.0, min(30.0, self._cur_dist * factor))
+        self.ax.dist = self._cur_dist
+        self.canvas.draw_idle()
+
+    # ── helpers ────────────────────────────────────────────────────────
+    def _card(self, parent, title):
+        """Return a card section with a bold header label."""
+        section = ttk.Frame(parent)
+        section.pack(fill=tk.X, padx=8, pady=(12, 2))
+        ttk.Label(section, text=title.upper(),
+                  font=(self._F, FONT_SIZES['tiny'], 'bold'),
+                  bootstyle='secondary').pack(anchor=tk.W, padx=4, pady=(0, 4))
+        inner = ttk.Frame(section)
+        inner.pack(fill=tk.X, padx=4, pady=(0, 4))
+        return inner
+
+    def _collapsible_section(self, parent, title):
+        """Minimal disclosure-triangle section; starts collapsed."""
+        section = ttk.Frame(parent)
+        section.pack(fill=tk.X, padx=8, pady=(4, 0))
+
+        lbl = title.upper()
+        title_var = tk.StringVar(value=f'▶  {lbl}')
+        vis = [False]
+        content = ttk.Frame(section)  # not packed yet — starts hidden
+
+        def _toggle():
+            if vis[0]:
+                content.pack_forget()
+                title_var.set(f'▶  {lbl}')
+                vis[0] = False
+            else:
+                content.pack(fill=tk.X, pady=(2, 4))
+                title_var.set(f'▼  {lbl}')
+                vis[0] = True
+
+        ttk.Button(section, textvariable=title_var, command=_toggle,
+                   bootstyle='secondary-link', cursor='hand2',
+                   padding=(2, 1)
+        ).pack(fill=tk.X, anchor=tk.W)
+        return content
+
+    def _irow(self, parent, key):
+        """One key/value row inside an info panel; returns the value Label."""
+        row = ttk.Frame(parent)
+        row.pack(fill=tk.X, pady=1)
+        ttk.Label(row, text=key, bootstyle='secondary',
+                  font=(self._F, FONT_SIZES['tiny'], 'bold'),
+                  width=12, anchor=tk.W
+        ).pack(side=tk.LEFT, padx=(6, 2))
+        lbl = ttk.Label(row, text='—', font=self.tiny_font, anchor=tk.W)
+        lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        return lbl
+
+    # ── Structure tab ────────────────────────────────────────────────────
+    def create_crystal_controls(self):
+        p = self.left_panel
+
+        # — Structure selector —
+        card = self._card(p, 'Crystal Structure')
+        structs = [
+            ('Simple Cubic  (SC)',  'simple_cubic', 'danger'),
+            ('Body-Centered (BCC)', 'bcc',           'primary'),
+            ('Face-Centered (FCC)', 'fcc',           'success'),
+        ]
+        for label, key, bs in structs:
+            ttk.Button(card, text=label,
+                command=lambda k=key: self.change_structure(k),
+                bootstyle=bs, cursor='hand2'
+            ).pack(fill=tk.X, pady=3)
+
+        # — Info (collapsible) —
+        info_frame = self._collapsible_section(p, 'Structure Info')
+        self._si_name    = self._irow(info_frame, 'Structure')
+        self._si_a       = self._irow(info_frame, 'Lattice a')
+        self._si_atoms   = self._irow(info_frame, 'Atoms')
+        self._si_coord   = self._irow(info_frame, 'Coord. #')
+        self._si_pack    = self._irow(info_frame, 'Packing')
+        ttk.Separator(info_frame, orient='horizontal').pack(fill=tk.X, pady=(4, 2), padx=6)
+        self._si_desc = ttk.Label(info_frame, text='', font=self.tiny_font,
+                                   wraplength=190, justify=tk.LEFT, anchor=tk.NW,
+                                   bootstyle='secondary')
+        self._si_desc.pack(fill=tk.X, padx=6, pady=(0, 6))
+
+    # ── Miller tab ────────────────────────────────────────────────────────
     def create_miller_controls(self):
-        """Create Miller indices input and plane controls."""
-        miller_frame = tk.LabelFrame(
-            self.left_panel,
-            text="📐 Miller Indices Planes",
-            font=self.heading_font,
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_primary'],
-            relief=tk.FLAT,
-            bd=0,
-            labelanchor='n'
-        )
-        miller_frame.pack(fill=tk.X, padx=15, pady=(8, 8))
+        F = self._F
+        p = self.left_panel
 
-        # Index input label
-        tk.Label(
-            miller_frame,
-            text="Miller Indices (h  k  l):",
-            font=(self.primary_font[0], FONT_SIZES['body'], 'bold'),
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_primary']
-        ).pack(pady=(8, 4))
+        # — h k l spinboxes —
+        card = self._card(p, 'Miller Indices  ( h  k  l )')
 
-        # Spinbox row
-        input_grid = tk.Frame(miller_frame, bg=GUI_THEME['bg_secondary'])
-        input_grid.pack(fill=tk.X, padx=10, pady=(0, 8))
+        spin_row = ttk.Frame(card)
+        spin_row.pack(fill=tk.X, pady=(0, 6))
+        spin_row.columnconfigure((0, 1, 2), weight=1)
 
         self.h_var = tk.IntVar(value=1)
         self.k_var = tk.IntVar(value=0)
         self.l_var = tk.IntVar(value=0)
 
-        spinbox_style = dict(
-            font=self.primary_font,
-            relief=tk.FLAT,
-            bd=1,
-            width=6,
-            from_=-5,
-            to=5,
-            justify=tk.CENTER,
-            bg=GUI_THEME['bg_tertiary'],
-            fg=MODERN_COLORS['gray_900'],
-            buttonbackground=GUI_THEME['border_light'],
-        )
-
-        for label_text, var, attr in [('h', self.h_var, 'h_spin'), ('k', self.k_var, 'k_spin'), ('l', self.l_var, 'l_spin')]:
-            col = tk.Frame(input_grid, bg=GUI_THEME['bg_secondary'])
-            col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
-            tk.Label(col, text=label_text, font=self.primary_font,
-                     bg=GUI_THEME['bg_secondary'], fg=GUI_THEME['text_secondary']).pack()
-            spin = tk.Spinbox(col, textvariable=var, command=self.update_miller_indices, **spinbox_style)
+        for col_i, (letter, var) in enumerate(
+                [('h', self.h_var), ('k', self.k_var), ('l', self.l_var)]):
+            cell = ttk.Frame(spin_row)
+            cell.grid(row=0, column=col_i, padx=4, sticky='ew')
+            ttk.Label(cell, text=letter,
+                font=(F, FONT_SIZES['body'], 'bold')).pack()
+            spin = ttk.Spinbox(cell, textvariable=var,
+                command=self.update_miller_indices,
+                font=self.small_font, from_=-5, to=5,
+                justify=tk.CENTER, width=6)
             spin.pack(pady=2)
-            setattr(self, attr, spin)
+            setattr(self, f'{letter}_spin', spin)
 
-        # Common planes quick selection
-        self.create_common_planes_section(miller_frame)
-
-        # Plane info text box
-        tk.Label(
-            miller_frame,
-            text="Plane Information:",
-            font=(self.primary_font[0], FONT_SIZES['small'], 'bold'),
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_secondary']
-        ).pack(anchor=tk.W, padx=10)
-
-        self.plane_info = tk.Text(
-            miller_frame,
-            height=5,
-            width=35,
-            font=(self.primary_font[0], FONT_SIZES['small']),
-            bg=GUI_THEME['bg_tertiary'],
-            fg=GUI_THEME['text_primary'],
-            relief=tk.FLAT,
-            bd=0,
-            wrap=tk.WORD,
-            padx=10,
-            pady=6
-        )
-        self.plane_info.pack(fill=tk.X, padx=10, pady=(4, 12))
-        
-    def create_common_planes_section(self, parent):
-        """Create modern common planes quick selection."""
-        sep = tk.Frame(parent, bg=GUI_THEME['border_light'], height=1)
-        sep.pack(fill=tk.X, padx=10, pady=4)
-
-        tk.Label(
-            parent,
-            text="Quick Select:",
-            font=(self.primary_font[0], FONT_SIZES['small'], 'bold'),
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_secondary']
-        ).pack(anchor=tk.W, padx=10, pady=(4, 2))
-
-        grid_frame = tk.Frame(parent, bg=GUI_THEME['bg_secondary'])
-        grid_frame.pack(fill=tk.X, padx=10, pady=(0, 8))
-
-        planes = [
-            ("(1 0 0)", [1, 0, 0]), ("(1 1 0)", [1, 1, 0]), ("(1 1 1)", [1, 1, 1]),
-            ("(2 0 0)", [2, 0, 0]), ("(2 1 0)", [2, 1, 0]), ("(2 2 0)", [2, 2, 0]),
-            ("(0 1 0)", [0, 1, 0]), ("(0 0 1)", [0, 0, 1]), ("(1 2 1)", [1, 2, 1]),
-            ("(1 0 -1)", [1, 0, -1]), ("(-1 1 0)", [-1, 1, 0]), ("(3 2 1)", [3, 2, 1]),
+        # — Quick presets —
+        card2 = self._card(p, 'Quick Presets')
+        presets = [
+            ("(1 0 0)", [1,0,0]), ("(1 1 0)", [1,1,0]), ("(1 1 1)", [1,1,1]),
+            ("(0 1 0)", [0,1,0]), ("(0 0 1)", [0,0,1]), ("(2 0 0)", [2,0,0]),
+            ("(2 1 0)", [2,1,0]), ("(1 0-1)", [1,0,-1]), ("(3 2 1)", [3,2,1]),
         ]
+        grid = ttk.Frame(card2)
+        grid.pack(fill=tk.X)
+        for i, (txt, idx) in enumerate(presets):
+            ttk.Button(grid, text=txt,
+                command=lambda i=idx: self.set_miller_indices(i),
+                style='Preset.TButton'
+            ).grid(row=i // 3, column=i % 3, padx=2, pady=2, sticky='ew')
+        for c in range(3):
+            grid.columnconfigure(c, weight=1)
 
-        for i in range(0, len(planes), 3):
-            row = tk.Frame(grid_frame, bg=GUI_THEME['bg_secondary'])
-            row.pack(fill=tk.X, pady=2)
-            for j in range(3):
-                if i + j < len(planes):
-                    text, indices = planes[i + j]
-                    btn = tk.Button(
-                        row,
-                        text=text,
-                        command=lambda idx=indices: self.set_miller_indices(idx),
-                        font=(self.primary_font[0], FONT_SIZES['tiny']),
-                        bg=GUI_THEME['button_primary'],
-                        fg=GUI_THEME['text_inverse'],
-                        relief=tk.FLAT,
-                        bd=0,
-                        padx=4,
-                        pady=4,
-                        cursor='hand2'
-                    )
-                    btn.pack(side=tk.LEFT, padx=2, expand=True, fill=tk.X)
-                    self._add_hover_effect(btn, GUI_THEME['button_primary'])
+        # — Plane management —
+        card3 = self._card(p, 'Plane Management')
 
-        # Plane management buttons row
-        sep2 = tk.Frame(parent, bg=GUI_THEME['border_light'], height=1)
-        sep2.pack(fill=tk.X, padx=10, pady=4)
+        # Multiple planes toggle lives here — near the buttons it controls
+        self.show_multiple_planes_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(card3, text="Multiple Planes",
+            variable=self.show_multiple_planes_var,
+            command=self.toggle_multiple_planes,
+            bootstyle='round-toggle'
+        ).pack(anchor=tk.W, pady=(0, 6))
 
-        mgmt_frame = tk.Frame(parent, bg=GUI_THEME['bg_secondary'])
-        mgmt_frame.pack(fill=tk.X, padx=10, pady=(0, 8))
+        mgmt = ttk.Frame(card3)
+        mgmt.pack(fill=tk.X, pady=(0, 4))
 
-        self.clear_planes_btn = tk.Button(
-            mgmt_frame,
-            text="🗑️ Clear Planes",
+        self.clear_planes_btn = ttk.Button(mgmt, text="✕  Clear",
             command=self.clear_all_planes,
-            font=self.primary_font,
-            bg=GUI_THEME['button_danger'],
-            fg=GUI_THEME['text_inverse'],
-            relief=tk.FLAT,
-            bd=0,
-            padx=10,
-            pady=6,
-            cursor='hand2',
-            state=tk.DISABLED
-        )
-        self.clear_planes_btn.pack(side=tk.LEFT, padx=(0, 4), expand=True, fill=tk.X)
+            bootstyle='danger-outline', state='disabled')
+        self.clear_planes_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
 
-        self.show_planes_info_btn = tk.Button(
-            mgmt_frame,
-            text="📋 Planes Info",
+        self.show_planes_info_btn = ttk.Button(mgmt, text="ℹ  Info",
             command=self.show_active_planes_info,
-            font=self.primary_font,
-            bg=GUI_THEME['button_primary'],
-            fg=GUI_THEME['text_inverse'],
-            relief=tk.FLAT,
-            bd=0,
-            padx=10,
-            pady=6,
-            cursor='hand2',
-            state=tk.DISABLED
-        )
-        self.show_planes_info_btn.pack(side=tk.RIGHT, expand=True, fill=tk.X)
-                    
+            bootstyle='info-outline', state='disabled')
+        self.show_planes_info_btn.pack(side=tk.RIGHT, fill=tk.X, expand=True)
+
+        # — Plane info (collapsible) —
+        info_frame2 = self._collapsible_section(p, 'Plane Info')
+        self._pi_hkl    = self._irow(info_frame2, '(h k l)')
+        self._pi_family = self._irow(info_frame2, 'Family')
+        self._pi_d      = self._irow(info_frame2, 'd-spacing')
+        self._pi_xi     = self._irow(info_frame2, 'X-intercept')
+        self._pi_yi     = self._irow(info_frame2, 'Y-intercept')
+        self._pi_zi     = self._irow(info_frame2, 'Z-intercept')
+        ttk.Separator(info_frame2, orient='horizontal').pack(fill=tk.X, pady=(4, 2), padx=6)
+        self._pi_cuts = ttk.Label(info_frame2, text='', font=self.tiny_font,
+                                   wraplength=190, justify=tk.LEFT, anchor=tk.NW,
+                                   bootstyle='secondary')
+        self._pi_cuts.pack(fill=tk.X, padx=6, pady=(0, 6))
+
+    # ── Display & Actions ─────────────────────────────────────────────────
     def create_visualization_controls(self):
-        """Create modern visualization option controls."""
-        viz_frame = tk.LabelFrame(
-            self.left_panel,
-            text="🎨 Display Options",
-            font=self.heading_font,
-            bg=GUI_THEME['bg_secondary'],
-            fg=GUI_THEME['text_primary'],
-            relief=tk.FLAT,
-            bd=0,
-            labelanchor='n'
-        )
-        viz_frame.pack(fill=tk.X, padx=15, pady=(8, 8))
+        p = self.left_panel
 
-        inner = tk.Frame(viz_frame, bg=GUI_THEME['bg_secondary'])
-        inner.pack(fill=tk.X, padx=10, pady=(4, 8))
+        # — Display toggles —
+        card = self._card(p, 'Display')
 
-        self.show_cell_var = tk.BooleanVar(value=True)
-        self.show_coord_var = tk.BooleanVar(value=True)
+        self.show_cell_var   = tk.BooleanVar(value=True)
+        self.show_coord_var  = tk.BooleanVar(value=True)
         self.show_planes_var = tk.BooleanVar(value=True)
         self.show_labels_var = tk.BooleanVar(value=True)
-        self.show_multiple_planes_var = tk.BooleanVar(value=False)
 
-        options = [
-            ("Show Unit Cell", self.show_cell_var, self.toggle_unit_cell),
-            ("Show Coordinates", self.show_coord_var, self.toggle_coordinates),
-            ("Show Miller Planes", self.show_planes_var, self.toggle_planes),
-            ("Show Atom Labels", self.show_labels_var, self.toggle_labels),
-            ("Show Multiple Planes", self.show_multiple_planes_var, self.toggle_multiple_planes),
+        toggles = [
+            ("Unit Cell",    self.show_cell_var,   self.toggle_unit_cell),
+            ("Coordinates",  self.show_coord_var,  self.toggle_coordinates),
+            ("Miller Plane", self.show_planes_var, self.toggle_planes),
+            ("Atom Labels",  self.show_labels_var, self.toggle_labels),
         ]
+        for text, var, cmd in toggles:
+            ttk.Checkbutton(card, text=text, variable=var, command=cmd,
+                bootstyle='round-toggle'
+            ).pack(anchor=tk.W, pady=3)
 
-        for text, var, cmd in options:
-            row = tk.Frame(inner, bg=GUI_THEME['bg_secondary'])
-            row.pack(fill=tk.X, pady=3)
+        # — Plane Opacity slider —
+        ttk.Separator(card, orient='horizontal').pack(fill=tk.X, pady=(8, 6))
+        ttk.Label(card, text="Plane Opacity",
+                  font=(self._F, FONT_SIZES['tiny'])).pack(anchor=tk.W)
+        opacity_row = ttk.Frame(card)
+        opacity_row.pack(fill=tk.X, pady=(2, 4))
+        self.plane_alpha_var = tk.DoubleVar(value=self.plane_alpha)
+        self.alpha_label = ttk.Label(opacity_row,
+            text=f"{int(self.plane_alpha * 100)}%",
+            font=(self._F, FONT_SIZES['tiny']), width=4)
+        self.alpha_label.pack(side=tk.RIGHT)
+        ttk.Scale(opacity_row, variable=self.plane_alpha_var,
+            from_=0.05, to=0.85, orient='horizontal',
+            command=self._on_opacity_change,
+            bootstyle='info'
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
 
-            cb = tk.Checkbutton(
-                row,
-                text=text,
-                variable=var,
-                command=cmd,
-                font=self.primary_font,
-                bg=GUI_THEME['bg_secondary'],
-                fg=GUI_THEME['text_primary'],
-                selectcolor=MODERN_COLORS['primary'],
-                activebackground=GUI_THEME['bg_secondary'],
-                cursor='hand2'
-            )
-            cb.pack(anchor=tk.W)
+        # — Cell Size (lattice parameter a) slider —
+        ttk.Separator(card, orient='horizontal').pack(fill=tk.X, pady=(6, 4))
+        ttk.Label(card, text="Cell Size  (a)",
+                  font=(self._F, FONT_SIZES['tiny'])).pack(anchor=tk.W)
+        size_row = ttk.Frame(card)
+        size_row.pack(fill=tk.X, pady=(2, 4))
+        self.lattice_a_var = tk.DoubleVar(value=self.crystal.a)
+        self.lattice_a_label = ttk.Label(size_row,
+            text=f"{self.crystal.a:.1f}Å",
+            font=(self._F, FONT_SIZES['tiny']), width=5)
+        self.lattice_a_label.pack(side=tk.RIGHT)
+        ttk.Scale(size_row, variable=self.lattice_a_var,
+            from_=1.0, to=8.0, orient='horizontal',
+            command=self._on_lattice_change,
+            bootstyle='info'
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
 
-        # Action buttons
-        self.create_action_buttons(viz_frame)
-        
-    def create_action_buttons(self, parent):
-        """Create modern action buttons."""
-        sep = tk.Frame(parent, bg=GUI_THEME['border_light'], height=1)
-        sep.pack(fill=tk.X, padx=10, pady=4)
+        # — Actions —
+        card2 = self._card(p, 'Actions')
 
-        action_frame = tk.Frame(parent, bg=GUI_THEME['bg_secondary'])
-        action_frame.pack(fill=tk.X, padx=10, pady=(0, 12))
-
-        reset_btn = tk.Button(
-            action_frame,
-            text="🔄 Reset View",
+        ttk.Button(card2, text="↺  Reset View",
             command=self.reset_view,
-            font=self.primary_font,
-            bg=GUI_THEME['button_warning'],
-            fg=GUI_THEME['text_inverse'],
-            relief=tk.FLAT,
-            bd=0,
-            pady=8,
-            cursor='hand2'
-        )
-        reset_btn.pack(fill=tk.X, pady=3)
-        self._add_hover_effect(reset_btn, GUI_THEME['button_warning'])
+            bootstyle='warning-outline'
+        ).pack(fill=tk.X, pady=(0, 6))
 
-        save_btn = tk.Button(
-            action_frame,
-            text="💾 Save Image",
+        ttk.Button(card2, text="\u2193  Export Render",
             command=self.save_image,
-            font=self.primary_font,
-            bg=GUI_THEME['button_success'],
-            fg=GUI_THEME['text_inverse'],
-            relief=tk.FLAT,
-            bd=0,
-            pady=8,
-            cursor='hand2'
-        )
-        save_btn.pack(fill=tk.X, pady=3)
-        self._add_hover_effect(save_btn, GUI_THEME['button_success'])
-        
+            bootstyle='success-outline'
+        ).pack(fill=tk.X, pady=(0, 4))
+
+        # — Scene mode toggle —
+        ttk.Separator(card2, orient='horizontal').pack(fill=tk.X, pady=(8, 6))
+        self.scene_btn_text = tk.StringVar(value="🌙  Dark Scene")
+        ttk.Button(card2, textvariable=self.scene_btn_text,
+            command=self.toggle_scene_mode,
+            bootstyle='secondary-outline'
+        ).pack(fill=tk.X, pady=(0, 4))
+
+        ttk.Frame(p).pack(pady=10)  # bottom spacer
+
+    def _on_opacity_change(self, val):
+        """Live-update plane opacity from the slider."""
+        self.plane_alpha = float(val)
+        self.alpha_label.configure(text=f"{int(float(val) * 100)}%")
+        self.update_visualization()
+
+    def _on_lattice_change(self, val):
+        """Live-update lattice parameter a (physical cell size) from the slider."""
+        a = round(float(val), 2)
+        self.crystal.a = a
+        self.miller.a  = a
+        self.lattice_a_label.configure(text=f"{a:.1f}Å")
+        self.update_structure_info()
+        self.update_visualization()
+
+    # removed separate create_common_planes_section and create_action_buttons
+    # (inlined into the tab builders above)
     def change_structure(self, structure):
         """Change the current crystal structure."""
         self.current_structure = structure
+        name_map = {
+            'simple_cubic': 'Simple Cubic (SC)',
+            'bcc': 'Body-Centered (BCC)',
+            'fcc': 'Face-Centered (FCC)',
+        }
+        self.structure_badge.configure(text=name_map.get(structure, structure))
         self.update_visualization()
         self.update_structure_info()
         
@@ -618,19 +647,270 @@ class CrystalViewer:
                 
         self.update_visualization()
         
+    def toggle_scene_mode(self):
+        """Flip between dark and light 3-D scene."""
+        self.scene_dark = not self.scene_dark
+        if self.scene_dark:
+            self.scene_btn_text.set("☀  Light Scene")
+        else:
+            self.scene_btn_text.set("🌙  Dark Scene")
+        self.update_visualization()
+
     def reset_view(self):
-        """Reset the 3D view to default."""
-        self.ax.view_init(
-            elev=DEFAULT_VIEWING_ANGLES['elev'], 
-            azim=DEFAULT_VIEWING_ANGLES['azim']
-        )
+        """Reset the 3D view to default angles and zoom."""
+        if self._inertia_id is not None:
+            self.root.after_cancel(self._inertia_id)
+            self._inertia_id = None
+        self._inertia_vel = [0.0, 0.0]
+        self._cur_elev = DEFAULT_VIEWING_ANGLES['elev']
+        self._cur_azim = DEFAULT_VIEWING_ANGLES['azim']
+        self._cur_dist = 10.0
+        self.ax.view_init(elev=self._cur_elev, azim=self._cur_azim)
+        self.ax.dist = self._cur_dist
         self.canvas.draw()
         
     def save_image(self):
-        """Save the current visualization as an image."""
-        filename = f"crystal_{self.current_structure}_{'_'.join(map(str, self.current_miller))}.png"
-        self.fig.savefig(filename, dpi=300, bbox_inches='tight', facecolor='white')
-        messagebox.showinfo("Saved", f"Image saved as: {filename}")
+        """Export a clean rendered image: isometric, edge-only cube, opaque plane, info box."""
+        from tkinter.filedialog import asksaveasfilename
+        h, k, l   = self.current_miller
+        default   = f"crystal_{self.current_structure}_{h}{k}{l}.png"
+        path = asksaveasfilename(
+            defaultextension='.png',
+            filetypes=[('PNG image', '*.png'), ('SVG vector', '*.svg')],
+            initialfile=default,
+            title='Export render'
+        )
+        if not path:
+            return
+        self._do_export_render(path)
+
+    def _do_export_render(self, path):
+        """Build and save a clean, self-contained render figure."""
+        import matplotlib.pyplot as _plt
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection as P3D
+
+        a         = self.crystal.a
+        h, k, l   = self.current_miller
+        sc        = SCENE_DARK if self.scene_dark else SCENE_LIGHT
+        bg        = sc['fig_bg']
+        fg        = '#e8e8f0' if self.scene_dark else '#1a1a2e'
+        edge_col  = '#b0aaee' if self.scene_dark else '#4a3faa'
+        plane_col = '#f5a623'   # amber — always distinct from blue cube edges
+
+        # ── helper: exact plane∩cube polygon via edge-intersection ───────────
+        def _cell_plane_polygon(ox, oy, oz):
+            """Return ordered polygon vertices where plane hx+ky+lz=a cuts the cube."""
+            cv = np.array([
+                [ox,   oy,   oz  ], [ox+a, oy,   oz  ],
+                [ox+a, oy+a, oz  ], [ox,   oy+a, oz  ],
+                [ox,   oy,   oz+a], [ox+a, oy,   oz+a],
+                [ox+a, oy+a, oz+a], [ox,   oy+a, oz+a],
+            ])
+            edge_pairs = [(0,1),(1,2),(2,3),(3,0),
+                          (4,5),(5,6),(6,7),(7,4),
+                          (0,4),(1,5),(2,6),(3,7)]
+            pts = []
+            for i, j in edge_pairs:
+                s  = cv[i]; d = cv[j] - cv[i]
+                dn = h*d[0] + k*d[1] + l*d[2]
+                if abs(dn) < 1e-9:
+                    continue
+                t = (a - h*s[0] - k*s[1] - l*s[2]) / dn
+                if -1e-7 <= t <= 1+1e-7:
+                    pts.append(s + np.clip(t, 0, 1) * d)
+            if len(pts) < 3:
+                return None
+            pts = np.array(pts)
+            # deduplicate near-by points
+            unique = [pts[0]]
+            for p in pts[1:]:
+                if all(np.linalg.norm(p - u) > 1e-8 for u in unique):
+                    unique.append(p)
+            if len(unique) < 3:
+                return None
+            pts = np.array(unique)
+            # sort by angle around centroid in the plane
+            normal = np.array([float(h), float(k), float(l)])
+            normal /= np.linalg.norm(normal)
+            ref = np.array([1,0,0]) if abs(normal[0]) < 0.9 else np.array([0,1,0])
+            u = np.cross(normal, ref); u /= np.linalg.norm(u)
+            v = np.cross(normal, u);   v /= np.linalg.norm(v)
+            c = pts.mean(axis=0)
+            angles = [np.arctan2(float(np.dot(p-c, v)), float(np.dot(p-c, u))) for p in pts]
+            return pts[np.argsort(angles)]
+
+        # ── figure & axes ────────────────────────────────────────────────────
+        fig = _plt.figure(figsize=(10, 8), dpi=200, facecolor=bg)
+        ax  = fig.add_subplot(111, projection='3d', computed_zorder=False)
+        ax.set_facecolor(bg)
+        fig.patch.set_facecolor(bg)
+        ax.view_init(elev=25, azim=35)
+        ax.dist = 8.5
+
+        # ── unit cells ───────────────────────────────────────────────────────
+        unit_cells = [(0, 0, 0)]
+        if h < 0: unit_cells.append((-a, 0, 0))
+        if k < 0: unit_cells.append((0, -a, 0))
+        if l < 0: unit_cells.append((0, 0, -a))
+        if h < 0 and k < 0: unit_cells.append((-a, -a, 0))
+        if h < 0 and l < 0: unit_cells.append((-a, 0, -a))
+        if k < 0 and l < 0: unit_cells.append((0, -a, -a))
+        if h < 0 and k < 0 and l < 0: unit_cells.append((-a, -a, -a))
+
+        intersecting = set(self._find_intersecting_cells(h, k, l)) \
+                       if any(x != 0 for x in (h, k, l)) else set()
+
+        drawn_keys = set()
+        edgedefs   = [(0,1),(1,2),(2,3),(3,0),
+                      (4,5),(5,6),(6,7),(7,4),
+                      (0,4),(1,5),(2,6),(3,7)]
+
+        for ox, oy, oz in unit_cells:
+            verts = np.array([
+                [ox,   oy,   oz  ], [ox+a, oy,   oz  ],
+                [ox+a, oy+a, oz  ], [ox,   oy+a, oz  ],
+                [ox,   oy,   oz+a], [ox+a, oy,   oz+a],
+                [ox+a, oy+a, oz+a], [ox,   oy+a, oz+a],
+            ])
+            in_plane = (ox, oy, oz) in intersecting
+            lw    = 2.2 if in_plane else 1.4
+            alpha = 1.0 if in_plane else 0.65
+            ec    = ('#ffffff' if self.scene_dark else '#111111') if in_plane else edge_col
+
+            for i, j in edgedefs:
+                p1, p2 = verts[i], verts[j]
+                key = tuple(sorted([
+                    (round(p1[0],5), round(p1[1],5), round(p1[2],5)),
+                    (round(p2[0],5), round(p2[1],5), round(p2[2],5)),
+                ]))
+                if key in drawn_keys: continue
+                drawn_keys.add(key)
+                ax.plot([p1[0],p2[0]], [p1[1],p2[1]], [p1[2],p2[2]],
+                        color=ec, lw=lw, alpha=alpha)
+
+            cube_faces = [
+                [verts[0],verts[1],verts[2],verts[3]],
+                [verts[4],verts[5],verts[6],verts[7]],
+                [verts[0],verts[1],verts[5],verts[4]],
+                [verts[2],verts[3],verts[7],verts[6]],
+                [verts[0],verts[3],verts[7],verts[4]],
+                [verts[1],verts[2],verts[6],verts[5]],
+            ]
+            ax.add_collection3d(P3D(
+                [[tuple(p) for p in f] for f in cube_faces],
+                alpha=0.07 if in_plane else 0.03,
+                facecolor='#2a2060' if self.scene_dark else '#dde0ff',
+                edgecolor='none'))
+
+        # ── Miller plane — exact polygon per intersecting cell (no overhang) ─
+        if any(x != 0 for x in (h, k, l)):
+            plane_polys = []
+            for cell in intersecting:
+                poly = _cell_plane_polygon(*cell)
+                if poly is not None:
+                    plane_polys.append([tuple(p) for p in poly])
+            if plane_polys:
+                # filled faces
+                ax.add_collection3d(P3D(plane_polys,
+                    facecolor=plane_col, edgecolor=plane_col,
+                    alpha=0.60, linewidth=2.0))
+
+        # ── Intercept markers on cube edges ───────────────────────────────────
+        x_min_data = -a if h < 0 else -0.05
+        y_min_data = -a if k < 0 else -0.05
+        z_min_data = -a if l < 0 else -0.05
+        lim_data   = a + 0.05
+
+        intercept_pts = []
+        if h != 0:
+            xi = a / h
+            if x_min_data - 1e-6 <= xi <= lim_data + 1e-6:
+                intercept_pts.append((xi, 0.0, 0.0, f'x={xi:.2f}Å', sc['axis_x']))
+        if k != 0:
+            yi = a / k
+            if y_min_data - 1e-6 <= yi <= lim_data + 1e-6:
+                intercept_pts.append((0.0, yi, 0.0, f'y={yi:.2f}Å', sc['axis_y']))
+        if l != 0:
+            zi = a / l
+            if z_min_data - 1e-6 <= zi <= lim_data + 1e-6:
+                intercept_pts.append((0.0, 0.0, zi, f'z={zi:.2f}Å', sc['axis_z']))
+
+        for px, py, pz, lbl, ax_col in intercept_pts:
+            # outer glow ring
+            ax.scatter(px, py, pz, c=plane_col, s=220, marker='D',
+                       edgecolors='white', linewidth=2.0, depthshade=False, zorder=10)
+            ax.scatter(px, py, pz, c='white', s=60, marker='D',
+                       edgecolors='none', depthshade=False, zorder=11)
+            offset = a * 0.10
+            ax.text(px + offset, py + offset, pz + offset, lbl,
+                    color=plane_col, fontsize=8, fontweight='bold',
+                    ha='left', va='bottom')
+
+        # ── Bravais atoms ─────────────────────────────────────────────────────
+        structure_data = self.crystal.get_structure(self.current_structure)
+        for ox, oy, oz in unit_cells:
+            for pt, c, s in zip(structure_data['points'],
+                                structure_data['colors'],
+                                structure_data['sizes']):
+                ax.scatter(pt[0]+ox, pt[1]+oy, pt[2]+oz,
+                           c=c, s=s, alpha=0.95,
+                           edgecolors='black', linewidth=1.5, depthshade=True)
+
+        # ── Axis arrows (X/Y/Z only, no grid) ────────────────────────────────
+        arrow_len = a * 0.85
+        for (dx, dy, dz), color, label in [
+            ((arrow_len, 0, 0), sc['axis_x'], 'X'),
+            ((0, arrow_len, 0), sc['axis_y'], 'Y'),
+            ((0, 0, arrow_len), sc['axis_z'], 'Z'),
+        ]:
+            ax.quiver(0, 0, 0, dx, dy, dz,
+                      color=color, linewidth=2.2, alpha=0.9,
+                      arrow_length_ratio=0.20)
+            ax.text(dx*1.18, dy*1.18, dz*1.18, label,
+                    color=color, fontsize=11, fontweight='bold',
+                    ha='center', va='center')
+
+        # ── limits, aspect, hide decoration ──────────────────────────────────
+        x_min = -a if h < 0 else -0.3
+        y_min = -a if k < 0 else -0.3
+        z_min = -a if l < 0 else -0.3
+        lim   = a + 0.4
+        ax.set_xlim([x_min, lim]);  ax.set_ylim([y_min, lim]);  ax.set_zlim([z_min, lim])
+        ax.set_box_aspect([lim - x_min, lim - y_min, lim - z_min])
+        for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
+            pane.fill = False;  pane.set_edgecolor('none')
+        ax.set_axis_off()
+
+        # ── Info box ──────────────────────────────────────────────────────────
+        pi  = self.miller.get_plane_info(h, k, l)
+        ic  = pi['intercepts']
+        def _fi(v): return '∞' if v == float('inf') else f'{v:.2f} Å'
+
+        hkl_str = f'({h} {k} {l})'
+        lines = [
+            hkl_str,
+            f'd-spacing  {pi["d_spacing"]:.3f} Å',
+            f'a          {a:.2f} Å',
+            f'x-intercept  {_fi(ic["x_intercept"])}',
+            f'y-intercept  {_fi(ic["y_intercept"])}',
+            f'z-intercept  {_fi(ic["z_intercept"])}',
+            '─' * 22,
+            structure_data['name'],
+            f'Packing  {structure_data["packing_efficiency"]} %',
+        ]
+        fig.text(0.015, 0.015, '\n'.join(lines),
+                 fontsize=8.5, fontfamily='monospace', color=fg,
+                 verticalalignment='bottom',
+                 bbox=dict(boxstyle='round,pad=0.7',
+                           facecolor='#0d0d1f' if self.scene_dark else '#f0f0f8',
+                           edgecolor=plane_col, linewidth=1.8, alpha=0.90))
+
+        # ── save ──────────────────────────────────────────────────────────────
+        ext = path.rsplit('.', 1)[-1].lower()
+        fig.savefig(path, dpi=200, bbox_inches='tight', facecolor=bg,
+                    format=ext if ext in ('png', 'svg', 'pdf') else 'png')
+        _plt.close(fig)
+        messagebox.showinfo('Exported', f'Render saved:\n{path}')
         
     def run(self):
         """Start the GUI application."""
@@ -641,22 +921,47 @@ class CrystalViewer:
     # Visualization Methods
     
     def draw_coordinate_system(self):
-        """Draw the coordinate system axes."""
+        """Draw coordinate axes with scene-aware colors."""
         if not self.show_coordinate_system:
             return
-            
+
+        sc = SCENE_DARK if self.scene_dark else SCENE_LIGHT
         limit = DEFAULT_VIEWING_LIMIT
-        
-        # Enhanced coordinate axes
-        self.ax.plot([0, limit], [0, 0], [0, 0], 'r-', linewidth=3, alpha=0.7, label='X-axis')
-        self.ax.plot([0, 0], [0, limit], [0, 0], 'g-', linewidth=3, alpha=0.7, label='Y-axis')
-        self.ax.plot([0, 0], [0, 0], [0, limit], 'b-', linewidth=3, alpha=0.7, label='Z-axis')
-        
-        # Subtle grid on XY plane
+
+        self.ax.plot([0, limit], [0, 0], [0, 0], '-',
+            color=sc['axis_x'], linewidth=3, alpha=0.80, label='X-axis')
+        self.ax.plot([0, 0], [0, limit], [0, 0], '-',
+            color=sc['axis_y'], linewidth=3, alpha=0.80, label='Y-axis')
+        self.ax.plot([0, 0], [0, 0], [0, limit], '-',
+            color=sc['axis_z'], linewidth=3, alpha=0.80, label='Z-axis')
+
         for i in range(0, int(limit) + 1):
-            self.ax.plot([i, i], [0, limit], [0, 0], 'k-', alpha=0.1, linewidth=0.5)
-            self.ax.plot([0, limit], [i, i], [0, 0], 'k-', alpha=0.1, linewidth=0.5)
+            self.ax.plot([i, i], [0, limit], [0, 0],
+                color=sc['grid_color'], alpha=0.5, linewidth=0.4)
+            self.ax.plot([0, limit], [i, i], [0, 0],
+                color=sc['grid_color'], alpha=0.5, linewidth=0.4)
     
+    def _find_intersecting_cells(self, h, k, l):
+        """Return list of (ox, oy, oz) cell origins where plane (hkl) passes through the cube."""
+        a = self.crystal.a
+        unit_cells = [(0, 0, 0)]
+        if h < 0: unit_cells.append((-a, 0, 0))
+        if k < 0: unit_cells.append((0, -a, 0))
+        if l < 0: unit_cells.append((0, 0, -a))
+        if h < 0 and k < 0: unit_cells.append((-a, -a, 0))
+        if h < 0 and l < 0: unit_cells.append((-a, 0, -a))
+        if k < 0 and l < 0: unit_cells.append((0, -a, -a))
+        if h < 0 and k < 0 and l < 0: unit_cells.append((-a, -a, -a))
+
+        result = []
+        for ox, oy, oz in unit_cells:
+            # evaluate hx+ky+lz at all 8 corners; plane is at value = a
+            vals = [h*(ox + di*a) + k*(oy + dj*a) + l*(oz + dk*a)
+                    for di in (0, 1) for dj in (0, 1) for dk in (0, 1)]
+            if min(vals) <= a <= max(vals):
+                result.append((ox, oy, oz))
+        return result
+
     def draw_unit_cell(self):
         """Draw enhanced transparent unit cell cube with adjacent cells for negative indices."""
         if not self.show_unit_cell:
@@ -707,43 +1012,61 @@ class CrystalViewer:
         if draw_negative_x and draw_negative_y and draw_negative_z:
             unit_cells.append((-a, -a, -a))
         
+        # Pre-compute which cells are intersected by the current plane(s) for highlighting
+        intersecting_cells = set()
+        planes_for_highlight = (self.active_planes if self.show_multiple_planes
+                                 else ([self.current_miller]
+                                       if not all(x == 0 for x in self.current_miller) else []))
+        for ph, pk, pl in planes_for_highlight:
+            if any(x != 0 for x in (ph, pk, pl)):
+                for cell_off in self._find_intersecting_cells(ph, pk, pl):
+                    intersecting_cells.add(cell_off)
+
         # Draw each unit cell
+        drawn_edges_keys = set()   # deduplication: skip edges already drawn by another cell
+
         for offset_x, offset_y, offset_z in unit_cells:
             # Define cube vertices with offset
             vertices = np.array([
-                [offset_x, offset_y, offset_z], [offset_x + a, offset_y, offset_z], 
-                [offset_x + a, offset_y + a, offset_z], [offset_x, offset_y + a, offset_z],  # Bottom face
-                [offset_x, offset_y, offset_z + a], [offset_x + a, offset_y, offset_z + a], 
-                [offset_x + a, offset_y + a, offset_z + a], [offset_x, offset_y + a, offset_z + a]   # Top face
+                [offset_x, offset_y, offset_z], [offset_x + a, offset_y, offset_z],
+                [offset_x + a, offset_y + a, offset_z], [offset_x, offset_y + a, offset_z],
+                [offset_x, offset_y, offset_z + a], [offset_x + a, offset_y, offset_z + a],
+                [offset_x + a, offset_y + a, offset_z + a], [offset_x, offset_y + a, offset_z + a]
             ])
-            
+
             # Define cube edges
             edges = [
                 [0, 1], [1, 2], [2, 3], [3, 0],  # Bottom face
                 [4, 5], [5, 6], [6, 7], [7, 4],  # Top face
                 [0, 4], [1, 5], [2, 6], [3, 7]   # Vertical edges
             ]
-            
-            # Style: Primary cell vs adjacent cells
-            if offset_x == 0 and offset_y == 0 and offset_z == 0:
-                # Primary cell - more prominent
-                line_color = 'black'
-                line_width = 2.5
-                alpha_edge = 0.8
-                alpha_face = 0.15
-                face_color = 'lightblue'
+
+            is_primary  = (offset_x == 0 and offset_y == 0 and offset_z == 0)
+            cell_key    = (offset_x, offset_y, offset_z)
+            intersected = cell_key in intersecting_cells
+
+            # Normal edge: blue-lavender.  Intersecting cell: bright white glow (never the plane color)
+            if intersected:
+                line_color = '#ffffff' if self.scene_dark else '#111111'
             else:
-                # Adjacent cells - more subtle
-                line_color = 'gray'
-                line_width = 1.8
-                alpha_edge = 0.5
-                alpha_face = 0.08
-                face_color = 'lightcyan'
+                line_color = '#c0b8f8' if self.scene_dark else '#5548cc'
+            line_width = 2.0
+            alpha_edge = 1.0 if intersected else 0.85
+            alpha_face = 0.14 if intersected else (0.08 if is_primary else 0.04)
+            face_color = ('#2e2860' if self.scene_dark else '#dde0ff') if is_primary else \
+                         ('#1e1e48' if self.scene_dark else '#ebebf8')
             
-            # Draw edges
+            # Draw edges — skip any edge whose two endpoints were already drawn together
             for edge in edges:
                 p1, p2 = vertices[edge[0]], vertices[edge[1]]
-                self.ax.plot([p1[0], p2[0]], [p1[1], p2[1]], [p1[2], p2[2]], 
+                key = tuple(sorted([
+                    (round(p1[0],6), round(p1[1],6), round(p1[2],6)),
+                    (round(p2[0],6), round(p2[1],6), round(p2[2],6)),
+                ]))
+                if key in drawn_edges_keys:
+                    continue
+                drawn_edges_keys.add(key)
+                self.ax.plot([p1[0], p2[0]], [p1[1], p2[1]], [p1[2], p2[2]],
                             color=line_color, linewidth=line_width, alpha=alpha_edge)
             
             # Draw transparent faces
@@ -757,8 +1080,8 @@ class CrystalViewer:
             ]
             
             poly3d = [[tuple(point) for point in face] for face in faces]
-            collection = Poly3DCollection(poly3d, alpha=alpha_face, facecolor=face_color, 
-                                        edgecolor='navy', linewidth=0.8)
+            collection = Poly3DCollection(poly3d, alpha=alpha_face, facecolor=face_color,
+                                        edgecolor='none')
             self.ax.add_collection3d(collection)
     
     def draw_miller_plane(self):
@@ -804,14 +1127,14 @@ class CrystalViewer:
                 
                 # Main plane surface with proper clipping to unit cell
                 surface = self.ax.plot_surface(X_masked, Y_masked, Z_masked,
-                                             color=color, alpha=0.6,
+                                             color=color, alpha=self.plane_alpha,
                                              linewidth=0, antialiased=True,
                                              shade=True)
-                
-                # Add clear edge lines to show plane boundaries within unit cell
+
+                # Boundary wireframe — slightly more opaque than the fill
                 self.ax.plot_wireframe(X_masked, Y_masked, Z_masked,
-                                     color=color, alpha=1.0, linewidth=2.5,
-                                     rstride=5, cstride=5)
+                                     color=color, alpha=min(self.plane_alpha + 0.35, 0.95),
+                                     linewidth=1.8, rstride=5, cstride=5)
                 
                 # Only show detailed info in single plane mode
                 if not self.show_multiple_planes:
@@ -855,54 +1178,82 @@ class CrystalViewer:
                                color='white', ha='center', va='center')
     
     def draw_crystal_structure(self):
-        """Draw the crystal structure with enhanced visuals."""
+        """Draw the crystal structure; also populates adjacent cells when needed."""
         structure_data = self.crystal.get_structure(self.current_structure)
-        points = structure_data['points']
-        colors = structure_data['colors']
-        sizes = structure_data['sizes']
+        points     = structure_data['points']
+        colors     = structure_data['colors']
+        sizes      = structure_data['sizes']
         atom_types = structure_data['atom_types']
-        
-        # Draw atoms with enhanced styling and materials
-        for i, (point, color, size, atom_type) in enumerate(zip(points, colors, sizes, atom_types)):
-            # Main atom sphere with enhanced materials
-            self.ax.scatter(point[0], point[1], point[2], 
-                          c=color, s=size, alpha=0.95, 
-                          edgecolors='black', linewidth=2,
-                          depthshade=True)
-            
-            # Add subtle glow effect
-            self.ax.scatter(point[0], point[1], point[2],
-                          c=color, s=size*1.3, alpha=0.2,
-                          edgecolors='none')
-            
-            # Add atom labels if enabled
-            if self.show_labels:
-                label_offset = 0.2
-                coord_text = f'({point[0]:.1f},{point[1]:.1f},{point[2]:.1f})'
-                self.ax.text(point[0]+label_offset, point[1]+label_offset, point[2]+label_offset,
-                           f'{atom_type}\\n{coord_text}', fontsize=8, fontweight='bold',
-                           bbox=dict(boxstyle='round,pad=0.2', facecolor='white', 
-                                   alpha=0.9, edgecolor='gray', linewidth=1),
-                           color='black', ha='left', va='bottom')
-        
-        # Create enhanced legend
+
+        # ── Determine which adjacent cells are visible ─────────────────────
+        a = self.crystal.a
+        planes_to_check = []
+        if self.show_multiple_planes:
+            planes_to_check = self.active_planes
+        elif not all(x == 0 for x in self.current_miller):
+            planes_to_check = [self.current_miller]
+
+        neg_x = any(h < 0 for h, k, l in planes_to_check)
+        neg_y = any(k < 0 for h, k, l in planes_to_check)
+        neg_z = any(l < 0 for h, k, l in planes_to_check)
+
+        offsets = [(0, 0, 0)]
+        if neg_x: offsets.append((-a,  0,  0))
+        if neg_y: offsets.append(( 0, -a,  0))
+        if neg_z: offsets.append(( 0,  0, -a))
+        if neg_x and neg_y: offsets.append((-a, -a,  0))
+        if neg_x and neg_z: offsets.append((-a,  0, -a))
+        if neg_y and neg_z: offsets.append(( 0, -a, -a))
+        if neg_x and neg_y and neg_z: offsets.append((-a, -a, -a))
+
+        # ── Draw atoms for every visible cell ──────────────────────────────
+        for (ox, oy, oz) in offsets:
+            primary = (ox == 0 and oy == 0 and oz == 0)
+            for point, color, size, atom_type in zip(points, colors, sizes, atom_types):
+                px, py, pz = point[0] + ox, point[1] + oy, point[2] + oz
+
+                if primary:
+                    self.ax.scatter(px, py, pz, c=color, s=size, alpha=0.95,
+                                   edgecolors='black', linewidth=2, depthshade=True)
+                    self.ax.scatter(px, py, pz, c=color, s=size * 1.3,
+                                   alpha=0.20, edgecolors='none')
+                    if self.show_labels:
+                        self.ax.text(px + 0.2, py + 0.2, pz + 0.2,
+                                   f'{atom_type}\n({px:.1f},{py:.1f},{pz:.1f})',
+                                   fontsize=7, fontweight='bold',
+                                   bbox=dict(boxstyle='round,pad=0.25', facecolor='#1e1e38',
+                                           alpha=0.88, edgecolor='#5050a0', linewidth=0.8),
+                                   color='#d0d0f0', ha='left', va='bottom')
+                else:
+                    # Adjacent cell — same clarity as primary, no labels
+                    self.ax.scatter(px, py, pz, c=color, s=size, alpha=0.90,
+                                   edgecolors='black', linewidth=1.8, depthshade=True)
+
+        # ── Legend (primary cell atom types only) ──────────────────────────
         legend_elements = []
-        unique_types = list(set(atom_types))
-        
-        for atom_type in unique_types:
-            idx = atom_types.index(atom_type)
-            legend_elements.append(plt.Line2D([0], [0], marker='o', color='w', 
-                                            markerfacecolor=colors[idx], markersize=12, 
-                                            markeredgecolor='black', markeredgewidth=2,
-                                            label=f'{atom_type} atoms'))
-        
+        seen = set()
+        for atom_type, color in zip(atom_types, colors):
+            if atom_type not in seen:
+                seen.add(atom_type)
+                legend_elements.append(plt.Line2D([0], [0], marker='o', color='w',
+                    markerfacecolor=color, markersize=12,
+                    markeredgecolor='black', markeredgewidth=2,
+                    label=f'{atom_type} atoms'))
+
         if legend_elements:
-            self.ax.legend(handles=legend_elements, loc='upper right', fontsize=10,
-                          frameon=True, fancybox=True, shadow=True)
+            legend = self.ax.legend(handles=legend_elements, loc='upper right', fontsize=9,
+                          frameon=True, fancybox=False, shadow=False,
+                          labelcolor=GUI_THEME['text_primary'])
+            legend.get_frame().set_facecolor(GUI_THEME['bg_tertiary'])
+            legend.get_frame().set_edgecolor(GUI_THEME['border_light'])
+            legend.get_frame().set_alpha(0.92)
     
     def update_visualization(self):
         """Update the complete visualization with dynamic axis limits for negative indices."""
         self.ax.clear()
+        sc = SCENE_DARK if self.scene_dark else SCENE_LIGHT
+        self.ax.set_facecolor(sc['ax_bg'])
+        self.fig.patch.set_facecolor(sc['fig_bg'])
         
         # UPDATED: Dynamic axis limits based on negative Miller indices
         limit = DEFAULT_VIEWING_LIMIT
@@ -933,34 +1284,37 @@ class CrystalViewer:
         x_min = -self.crystal.a if has_negative_h else -0.5
         y_min = -self.crystal.a if has_negative_k else -0.5
         z_min = -self.crystal.a if has_negative_l else -0.5
-        
+
         self.ax.set_xlim([x_min, limit])
         self.ax.set_ylim([y_min, limit])
         self.ax.set_zlim([z_min, limit])
+
+        # Match box aspect to actual data spans so the primary cube stays cubic
+        x_span = limit - x_min
+        y_span = limit - y_min
+        z_span = limit - z_min
+        self.ax.set_box_aspect([x_span, y_span, z_span])
         
         # Enhanced axis styling
-        self.ax.set_xlabel('X-axis', fontsize=12, fontweight='bold', color='red')
-        self.ax.set_ylabel('Y-axis', fontsize=12, fontweight='bold', color='green')
-        self.ax.set_zlabel('Z-axis', fontsize=12, fontweight='bold', color='blue')
+        self.ax.set_xlabel('X', fontsize=11, fontweight='bold', color=sc['label_x'], labelpad=6)
+        self.ax.set_ylabel('Y', fontsize=11, fontweight='bold', color=sc['label_y'], labelpad=6)
+        self.ax.set_zlabel('Z', fontsize=11, fontweight='bold', color=sc['label_z'], labelpad=6)
         
-        # Set viewing angle and aspect
-        self.ax.view_init(
-            elev=DEFAULT_VIEWING_ANGLES['elev'], 
-            azim=DEFAULT_VIEWING_ANGLES['azim']
-        )
-        self.ax.set_box_aspect([1,1,1])
-        
-        # Enhanced pane styling for cleaner look
-        self.ax.xaxis.pane.fill = False
-        self.ax.yaxis.pane.fill = False
-        self.ax.zaxis.pane.fill = False
-        
-        self.ax.xaxis.pane.set_edgecolor('gray')
-        self.ax.yaxis.pane.set_edgecolor('gray')
-        self.ax.zaxis.pane.set_edgecolor('gray')
-        self.ax.xaxis.pane.set_alpha(0.1)
-        self.ax.yaxis.pane.set_alpha(0.1)
-        self.ax.zaxis.pane.set_alpha(0.1)
+        # Preserve current view angle across redraws (don't snap back to default)
+        self.ax.view_init(elev=self._cur_elev, azim=self._cur_azim)
+        self.ax.dist = self._cur_dist
+
+        # Scene-aware 3D pane styling
+        for pane in (self.ax.xaxis.pane, self.ax.yaxis.pane, self.ax.zaxis.pane):
+            pane.fill = True
+            pane.set_facecolor(sc['pane_bg'])
+            pane.set_edgecolor(sc['pane_edge'])
+            pane.set_alpha(sc['pane_alpha'])
+        for axis_obj in (self.ax.xaxis, self.ax.yaxis, self.ax.zaxis):
+            axis_obj.line.set_color(sc['pane_edge'])
+        self.ax.tick_params(axis='x', colors=sc['tick_color'], labelsize=7)
+        self.ax.tick_params(axis='y', colors=sc['tick_color'], labelsize=7)
+        self.ax.tick_params(axis='z', colors=sc['tick_color'], labelsize=7)
         
         # Draw all components
         self.draw_coordinate_system()
@@ -972,59 +1326,36 @@ class CrystalViewer:
         self.canvas.draw()
     
     def update_structure_info(self):
-        """Update the structure information display."""
-        structure_data = self.crystal.get_structure(self.current_structure)
-        
-        info_text = f"""Structure: {structure_data['name']}
-
-{structure_data['description']}
-
-Lattice Parameter: {self.crystal.get_lattice_parameter():.1f} Å
-
-Total Atoms: {len(structure_data['points'])}
-
-Coordination: {structure_data['coordination_number']}
-
-Packing Efficiency: {structure_data['packing_efficiency']}%
-
-Atom Types:
-"""
-        
-        # Count atom types
-        atom_types = structure_data['atom_types']
-        type_counts = {}
-        for atom_type in atom_types:
-            type_counts[atom_type] = type_counts.get(atom_type, 0) + 1
-        
-        for atom_type, count in type_counts.items():
-            info_text += f"• {atom_type}: {count}\n"
-        
-        self.structure_info.delete(1.0, tk.END)
-        self.structure_info.insert(1.0, info_text)
+        """Update the structure information labels."""
+        d = self.crystal.get_structure(self.current_structure)
+        self._si_name.configure(text=d['name'])
+        self._si_a.configure(text=f"{self.crystal.get_lattice_parameter():.2f} Å")
+        self._si_atoms.configure(text=str(len(d['points'])))
+        self._si_coord.configure(text=str(d['coordination_number']))
+        self._si_pack.configure(text=f"{d['packing_efficiency']} %")
+        self._si_desc.configure(text=d['description'])
     
     def update_plane_info(self):
-        """Update the Miller plane information display."""
+        """Update the Miller plane information labels."""
         h, k, l = self.current_miller
-        plane_info_data = self.miller.get_plane_info(h, k, l)
-        
-        info_text = f"""Miller Indices: ({h} {k} {l})
+        d  = self.miller.get_plane_info(h, k, l)
+        ic = d['intercepts']
 
-Plane Family: {plane_info_data['family']}
+        def _fmt(v):
+            return '\u221e' if v == float('inf') else f'{v:.2f} Å'
 
-Description: {plane_info_data['description']}
+        self._pi_hkl.configure(text=f'({h} {k} {l})')
+        self._pi_family.configure(text=d['family'])
+        self._pi_d.configure(text=f"{d['d_spacing']:.3f} Å")
+        self._pi_xi.configure(text=_fmt(ic['x_intercept']))
+        self._pi_yi.configure(text=_fmt(ic['y_intercept']))
+        self._pi_zi.configure(text=_fmt(ic['z_intercept']))
 
-d-spacing: {plane_info_data['d_spacing']:.3f} Å
-
-Intercepts:
-"""
-        
-        intercepts = plane_info_data['intercepts']
-        for axis, value in intercepts.items():
-            axis_name = axis.split('_')[0].upper()
-            if value == float('inf'):
-                info_text += f"• {axis_name}-axis: ∞\n"
-            else:
-                info_text += f"• {axis_name}-axis: {value:.2f} Å\n"
-        
-        self.plane_info.delete(1.0, tk.END)
-        self.plane_info.insert(1.0, info_text)
+        if any(x != 0 for x in (h, k, l)):
+            a = self.crystal.a
+            cells = self._find_intersecting_cells(h, k, l)
+            def _cv(v): n = int(round(v / a)); return '0' if n == 0 else f'{n:+d}a'
+            labels = [f'[{_cv(ox)},{_cv(oy)},{_cv(oz)}]' for ox, oy, oz in cells]
+            self._pi_cuts.configure(text='Cuts: ' + ', '.join(labels))
+        else:
+            self._pi_cuts.configure(text='')
