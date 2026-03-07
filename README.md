@@ -26,7 +26,7 @@ sudo pacman -S python tk
 sudo apt install python3 python3-tk python3-venv
 
 # Then:
-git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git
+git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git solidstate
 cd solidstate
 python3 -m venv .venv
 source .venv/bin/activate
@@ -46,7 +46,7 @@ inside a desktop session. For SSH, use `ssh -X user@host` to forward X11.
 # If you installed Python via Homebrew and tkinter is missing:
 brew install python-tk
 
-git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git
+git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git solidstate
 cd solidstate
 python3 -m venv .venv
 source .venv/bin/activate
@@ -62,7 +62,7 @@ python main.py
 # Install Python from https://python.org (check "Add to PATH" during install).
 # tkinter is included by default.
 
-git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git
+git clone https://github.com/emind01/crystalstructures_millerplanes.ssp.git solidstate
 cd solidstate
 python -m venv .venv
 .venv\Scripts\activate

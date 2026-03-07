@@ -905,6 +905,12 @@ class CrystalViewer:
                            facecolor='#0d0d1f' if self.scene_dark else '#f0f0f8',
                            edgecolor=plane_col, linewidth=1.8, alpha=0.90))
 
+        # credit — bottom-right corner
+        credit_fg = '#555570' if self.scene_dark else '#9090aa'
+        fig.text(0.985, 0.012, 'github.com/emind01',
+                 fontsize=7.5, fontfamily='monospace', color=credit_fg,
+                 ha='right', va='bottom', alpha=0.75)
+
         # ── save ──────────────────────────────────────────────────────────────
         ext = path.rsplit('.', 1)[-1].lower()
         fig.savefig(path, dpi=200, bbox_inches='tight', facecolor=bg,
