@@ -682,44 +682,95 @@ class CrystalViewer:
         dlg.transient(self.root)
         dlg.grab_set()
 
-        # ── Format row ────────────────────────────────────────────────────
-        fmt_var = tk.StringVar(value='png')
-        ttk.Label(dlg, text="Format:", font=(FONT_FAMILY, 10, 'bold')).grid(
-            row=0, column=0, sticky='w', padx=14, pady=(14, 6))
-        fmt_frame = ttk.Frame(dlg)
-        fmt_frame.grid(row=0, column=1, columnspan=2, sticky='w', padx=6, pady=(14, 6))
-        for fmt in ('PNG', 'SVG'):
+        # ── Coloured header strip ─────────────────────────────────────────
+        accent  = '#4fd1c5' if self.scene_dark else '#2c9e97'
+        hdr     = tk.Frame(dlg, bg=accent, height=46)
+        hdr.pack(fill='x', side='top')
+        hdr.pack_propagate(False)
+        tk.Label(hdr, text="  Export Render", bg=accent, fg='#ffffff',
+                 font=(FONT_FAMILY, 13, 'bold'), anchor='w').pack(
+                     side='left', fill='y', padx=6)
+        def _mi(v): return ''.join(c + '\u0304' for c in str(abs(v))) if v < 0 else str(v)
+        hkl_lbl = f'({_mi(h)} {_mi(k)} {_mi(l)})'
+        tk.Label(hdr, text=hkl_lbl, bg=accent, fg='#c8f5f2',
+                 font=(FONT_FAMILY, 11), anchor='e').pack(
+                     side='right', fill='y', padx=12)
+
+        # ── Body frame ───────────────────────────────────────────────────
+        body = ttk.Frame(dlg)
+        body.pack(fill='both', expand=True, padx=16, pady=10)
+        body.columnconfigure(1, weight=1)
+
+        # Format
+        fmt_var  = tk.StringVar(value='png')
+        fmt_desc = tk.StringVar(value='Raster · 200 dpi')
+        ttk.Label(body, text="Format", font=(FONT_FAMILY, 9, 'bold')).grid(
+            row=0, column=0, sticky='w', pady=(4, 0))
+        fmt_frame = ttk.Frame(body)
+        fmt_frame.grid(row=0, column=1, columnspan=2, sticky='w', pady=(4, 0))
+        for fmt, desc in (('PNG', 'Raster · 200 dpi'), ('SVG', 'Vector · scalable')):
             ttk.Radiobutton(fmt_frame, text=fmt, variable=fmt_var,
                             value=fmt.lower(),
-                            command=lambda: _sync_ext()
-                            ).pack(side='left', padx=(0, 14))
+                            command=lambda d=desc: (fmt_desc.set(d), _sync_ext())
+                            ).pack(side='left', padx=(0, 16))
+        ttk.Label(body, textvariable=fmt_desc,
+                  font=(FONT_FAMILY, 8), foreground='gray').grid(
+            row=1, column=1, columnspan=2, sticky='w', pady=(0, 2))
 
-        # ── Filename row ──────────────────────────────────────────────────
-        ttk.Label(dlg, text="Filename:", font=(FONT_FAMILY, 10, 'bold')).grid(
-            row=1, column=0, sticky='w', padx=14, pady=4)
+        ttk.Separator(body, orient='horizontal').grid(
+            row=2, column=0, columnspan=3, sticky='ew', pady=8)
+
+        # Filename
+        ttk.Label(body, text="Filename", font=(FONT_FAMILY, 9, 'bold')).grid(
+            row=3, column=0, sticky='w', pady=3)
         fname_var = tk.StringVar(value=f"{stem}.png")
-        ttk.Entry(dlg, textvariable=fname_var, width=32).grid(
-            row=1, column=1, columnspan=2, sticky='ew', padx=(6, 14), pady=4)
+        ttk.Entry(body, textvariable=fname_var, width=34).grid(
+            row=3, column=1, columnspan=2, sticky='ew', padx=(8, 0), pady=3)
 
         def _sync_ext():
             base = fname_var.get().rsplit('.', 1)[0]
             fname_var.set(f"{base}.{fmt_var.get()}")
 
-        # ── Save-to row ───────────────────────────────────────────────────
-        ttk.Label(dlg, text="Save to:", font=(FONT_FAMILY, 10, 'bold')).grid(
-            row=2, column=0, sticky='w', padx=14, pady=4)
+        # Save to
+        ttk.Label(body, text="Save to", font=(FONT_FAMILY, 9, 'bold')).grid(
+            row=4, column=0, sticky='w', pady=3)
         folder_var = tk.StringVar(value=os.getcwd())
-        ttk.Entry(dlg, textvariable=folder_var, width=26).grid(
-            row=2, column=1, sticky='ew', padx=(6, 4), pady=4)
-        ttk.Button(dlg, text="…", width=3, bootstyle='secondary-outline',
+        ttk.Entry(body, textvariable=folder_var, width=28).grid(
+            row=4, column=1, sticky='ew', padx=(8, 4), pady=3)
+        ttk.Button(body, text="…", width=3, bootstyle='secondary-outline',
                    command=lambda: folder_var.set(
                        _askdir(parent=dlg, initialdir=folder_var.get()) or folder_var.get())
-                   ).grid(row=2, column=2, padx=(0, 14), pady=4)
+                   ).grid(row=4, column=2, pady=3)
 
-        # ── Buttons row ───────────────────────────────────────────────────
-        btn_frame = ttk.Frame(dlg)
-        btn_frame.grid(row=3, column=0, columnspan=3, sticky='e',
-                       padx=14, pady=(8, 14))
+        ttk.Separator(body, orient='horizontal').grid(
+            row=5, column=0, columnspan=3, sticky='ew', pady=8)
+
+        # Scene Elements
+        show_axes       = tk.BooleanVar(value=True)
+        show_intercepts = tk.BooleanVar(value=True)
+        show_title      = tk.BooleanVar(value=True)
+        show_info       = tk.BooleanVar(value=True)
+        show_shadows    = tk.BooleanVar(value=True)
+
+        ttk.Label(body, text="Scene Elements", font=(FONT_FAMILY, 9, 'bold')).grid(
+            row=6, column=0, columnspan=3, sticky='w', pady=(0, 4))
+        chk_frame = ttk.Frame(body)
+        chk_frame.grid(row=7, column=0, columnspan=3, sticky='ew')
+        for idx, (lbl, var) in enumerate([
+            ('Axes',             show_axes),
+            ('Intercept points', show_intercepts),
+            ('HKL title',        show_title),
+            ('Info box',         show_info),
+            ('Atom shadows',     show_shadows),
+        ]):
+            ttk.Checkbutton(chk_frame, text=lbl, variable=var).grid(
+                row=idx // 3, column=idx % 3, sticky='w', padx=(0, 18), pady=2)
+
+        # Buttons
+        ttk.Separator(body, orient='horizontal').grid(
+            row=8, column=0, columnspan=3, sticky='ew', pady=(10, 6))
+        btn_frame = ttk.Frame(body)
+        btn_frame.grid(row=9, column=0, columnspan=3, sticky='e', pady=(0, 2))
         result = [None]
 
         def _cancel():
@@ -733,7 +784,13 @@ class CrystalViewer:
             ext  = fmt_var.get()
             base = fname.rsplit('.', 1)[0] if '.' in fname else fname
             path = os.path.join(folder_var.get().strip(), f"{base}.{ext}")
-            result[0] = path
+            result[0] = (path, {
+                'show_axes':       show_axes.get(),
+                'show_intercepts': show_intercepts.get(),
+                'show_title':      show_title.get(),
+                'show_info':       show_info.get(),
+                'show_shadows':    show_shadows.get(),
+            })
             dlg.destroy()
 
         ttk.Button(btn_frame, text="Cancel", bootstyle='secondary-outline',
@@ -741,20 +798,27 @@ class CrystalViewer:
         ttk.Button(btn_frame, text="Export", bootstyle='success',
                    command=_export).pack(side='left')
 
-        dlg.columnconfigure(1, weight=1)
         self.root.update_idletasks()
-        x = self.root.winfo_x() + (self.root.winfo_width()  - 440) // 2
-        y = self.root.winfo_y() + (self.root.winfo_height() - 190) // 2
-        dlg.geometry(f"440x190+{x}+{y}")
+        x = self.root.winfo_x() + (self.root.winfo_width()  - 460) // 2
+        y = self.root.winfo_y() + (self.root.winfo_height() - 340) // 2
+        dlg.geometry(f"460x340+{x}+{y}")
 
         self.root.wait_window(dlg)
         if result[0]:
-            self._do_export_render(result[0])
+            self._do_export_render(*result[0])
 
-    def _do_export_render(self, path):
+    def _do_export_render(self, path, opts=None):
         """Build and save a clean, self-contained render figure."""
         import matplotlib.pyplot as _plt
         from mpl_toolkits.mplot3d.art3d import Poly3DCollection as P3D
+
+        if opts is None:
+            opts = {}
+        _show_axes       = opts.get('show_axes',       True)
+        _show_intercepts = opts.get('show_intercepts', True)
+        _show_title      = opts.get('show_title',      True)
+        _show_info       = opts.get('show_info',       True)
+        _show_shadows    = opts.get('show_shadows',    True)
 
         a         = self.crystal.a
         h, k, l   = self.current_miller
@@ -904,35 +968,36 @@ class CrystalViewer:
                     ax.plot(_xs, _ys, _zs, color=outline_col, lw=1.2, alpha=0.82)
 
         # ── Intercept markers on cube edges ───────────────────────────────────
-        x_min_data = -a if h < 0 else -0.05
-        y_min_data = -a if k < 0 else -0.05
-        z_min_data = -a if l < 0 else -0.05
-        lim_data   = a + 0.05
+        if _show_intercepts:
+            x_min_data = -a if h < 0 else -0.05
+            y_min_data = -a if k < 0 else -0.05
+            z_min_data = -a if l < 0 else -0.05
+            lim_data   = a + 0.05
 
-        intercept_pts = []
-        if h != 0:
-            xi = a / h
-            if x_min_data - 1e-6 <= xi <= lim_data + 1e-6:
-                intercept_pts.append((xi, 0.0, 0.0, f'x={xi:.2f}Å', sc['axis_x']))
-        if k != 0:
-            yi = a / k
-            if y_min_data - 1e-6 <= yi <= lim_data + 1e-6:
-                intercept_pts.append((0.0, yi, 0.0, f'y={yi:.2f}Å', sc['axis_y']))
-        if l != 0:
-            zi = a / l
-            if z_min_data - 1e-6 <= zi <= lim_data + 1e-6:
-                intercept_pts.append((0.0, 0.0, zi, f'z={zi:.2f}Å', sc['axis_z']))
+            intercept_pts = []
+            if h != 0:
+                xi = a / h
+                if x_min_data - 1e-6 <= xi <= lim_data + 1e-6:
+                    intercept_pts.append((xi, 0.0, 0.0, f'x={xi:.2f}Å', sc['axis_x']))
+            if k != 0:
+                yi = a / k
+                if y_min_data - 1e-6 <= yi <= lim_data + 1e-6:
+                    intercept_pts.append((0.0, yi, 0.0, f'y={yi:.2f}Å', sc['axis_y']))
+            if l != 0:
+                zi = a / l
+                if z_min_data - 1e-6 <= zi <= lim_data + 1e-6:
+                    intercept_pts.append((0.0, 0.0, zi, f'z={zi:.2f}Å', sc['axis_z']))
 
-        for px, py, pz, lbl, ax_col in intercept_pts:
-            ax.scatter(px, py, pz, c=ax_col, s=130, marker='o',
-                       edgecolors='white', linewidth=1.5, depthshade=False, zorder=10)
-            offset = a * 0.10
-            ax.text(px + offset, py + offset, pz + offset, lbl,
-                    color=ax_col, fontsize=8.5, fontweight='bold',
-                    ha='left', va='bottom',
-                    bbox=dict(boxstyle='round,pad=0.25',
-                              facecolor='#07071a' if self.scene_dark else '#f8f8ff',
-                              edgecolor=ax_col, linewidth=0.8, alpha=0.72))
+            for px, py, pz, lbl, ax_col in intercept_pts:
+                ax.scatter(px, py, pz, c=ax_col, s=130, marker='o',
+                           edgecolors='white', linewidth=1.5, depthshade=False, zorder=10)
+                offset = a * 0.10
+                ax.text(px + offset, py + offset, pz + offset, lbl,
+                        color=ax_col, fontsize=8.5, fontweight='bold',
+                        ha='left', va='bottom',
+                        bbox=dict(boxstyle='round,pad=0.25',
+                                  facecolor='#07071a' if self.scene_dark else '#f8f8ff',
+                                  edgecolor=ax_col, linewidth=0.8, alpha=0.72))
 
         # ── Bravais atoms ─────────────────────────────────────────────────────
         structure_data = self.crystal.get_structure(self.current_structure)
@@ -941,9 +1006,10 @@ class CrystalViewer:
                                 structure_data['colors'],
                                 structure_data['sizes']):
                 # ambient-occlusion fake shadow projected onto cell floor
-                ax.scatter(pt[0]+ox, pt[1]+oy, oz,
-                           c='#000000', s=s * 2.2, alpha=0.07,
-                           edgecolors='none', depthshade=False, marker='o')
+                if _show_shadows:
+                    ax.scatter(pt[0]+ox, pt[1]+oy, oz,
+                               c='#000000', s=s * 2.2, alpha=0.07,
+                               edgecolors='none', depthshade=False, marker='o')
                 # soft glow halo behind each atom
                 ax.scatter(pt[0]+ox, pt[1]+oy, pt[2]+oz,
                            c=c, s=s * 3.5, alpha=0.12,
@@ -954,20 +1020,20 @@ class CrystalViewer:
                            linewidth=1.0, depthshade=True)
 
         # ── Axis arrows (X/Y/Z only, no grid) ────────────────────────────────
-        # Arrows extend to 1.35a so tips and labels clear all corner atoms
-        arrow_len = a * 1.35
-        for (dx, dy, dz), color, label in [
-            ((arrow_len, 0, 0), sc['axis_x'], 'X'),
-            ((0, arrow_len, 0), sc['axis_y'], 'Y'),
-            ((0, 0, arrow_len), sc['axis_z'], 'Z'),
-        ]:
-            ax.quiver(0, 0, 0, dx, dy, dz,
-                      color=color, linewidth=2.0, alpha=0.9,
-                      arrow_length_ratio=0.14)
-            ax.text(dx * 1.14, dy * 1.14, dz * 1.14, label,
-                    color=color, fontsize=11, fontweight='normal',
-                    fontfamily='monospace',
-                    ha='center', va='center', alpha=0.9)
+        if _show_axes:
+            arrow_len = a * 1.35
+            for (dx, dy, dz), color, label in [
+                ((arrow_len, 0, 0), sc['axis_x'], 'X'),
+                ((0, arrow_len, 0), sc['axis_y'], 'Y'),
+                ((0, 0, arrow_len), sc['axis_z'], 'Z'),
+            ]:
+                ax.quiver(0, 0, 0, dx, dy, dz,
+                          color=color, linewidth=2.0, alpha=0.9,
+                          arrow_length_ratio=0.14)
+                ax.text(dx * 1.14, dy * 1.14, dz * 1.14, label,
+                        color=color, fontsize=11, fontweight='normal',
+                        fontfamily='monospace',
+                        ha='center', va='center', alpha=0.9)
 
         # ── limits, aspect, hide decoration ──────────────────────────────────
         x_min = -a if h < 0 else -0.3
@@ -982,33 +1048,35 @@ class CrystalViewer:
         fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
 
         # ── HKL title — top-left ──────────────────────────────────────────────
-        hkl_title = f'({h}\u0305 {k}\u0305 {l}\u0305)' if any(x < 0 for x in (h,k,l)) \
-                    else f'({h} {k} {l})'
-        fig.text(0.02, 0.97, hkl_title,
-                 fontsize=18, fontweight='bold', fontfamily='monospace',
-                 color=plane_col, va='top', ha='left', alpha=0.92)
+        if _show_title:
+            def _mi(v): return r'\overline{' + str(abs(v)) + '}' if v < 0 else str(v)
+            hkl_title = f'$({_mi(h)}\,{_mi(k)}\,{_mi(l)})$'
+            fig.text(0.02, 0.97, hkl_title,
+                     fontsize=18, fontweight='bold',
+                     color=plane_col, va='top', ha='left', alpha=0.92)
 
         # ── Info box ──────────────────────────────────────────────────────────
-        pi  = self.miller.get_plane_info(h, k, l)
-        ic  = pi['intercepts']
-        def _fc(v): return ('     ∞' if v == float('inf') else f'{v:6.2f}')
+        if _show_info:
+            pi  = self.miller.get_plane_info(h, k, l)
+            ic  = pi['intercepts']
+            def _fc(v): return ('     ∞' if v == float('inf') else f'{v:6.2f}')
 
-        sep = '─' * 22
-        lines = [
-            f'd  {pi["d_spacing"]:.3f} Å    a  {a:.2f} Å',
-            f'x {_fc(ic["x_intercept"])} Å  '
-            f'y {_fc(ic["y_intercept"])} Å  '
-            f'z {_fc(ic["z_intercept"])} Å',
-            sep,
-            structure_data['name'],
-            f'η  {structure_data["packing_efficiency"]:>4} %',
-        ]
-        fig.text(0.015, 0.015, '\n'.join(lines),
-                 fontsize=8, fontfamily='monospace', color=fg,
-                 verticalalignment='bottom',
-                 bbox=dict(boxstyle='round,pad=0.6',
-                           facecolor='#0a0a1a' if self.scene_dark else '#f4f4fb',
-                           edgecolor=edge_col, linewidth=1.2, alpha=0.88))
+            sep = '─' * 22
+            lines = [
+                f'd  {pi["d_spacing"]:.3f} Å    a  {a:.2f} Å',
+                f'x {_fc(ic["x_intercept"])} Å  '
+                f'y {_fc(ic["y_intercept"])} Å  '
+                f'z {_fc(ic["z_intercept"])} Å',
+                sep,
+                structure_data['name'],
+                f'η  {structure_data["packing_efficiency"]:>4} %',
+            ]
+            fig.text(0.015, 0.015, '\n'.join(lines),
+                     fontsize=8, fontfamily='monospace', color=fg,
+                     verticalalignment='bottom',
+                     bbox=dict(boxstyle='round,pad=0.6',
+                               facecolor='#0a0a1a' if self.scene_dark else '#f4f4fb',
+                               edgecolor=edge_col, linewidth=1.2, alpha=0.88))
 
         # credit — bottom-right corner
         credit_fg = '#555570' if self.scene_dark else '#9090aa'
