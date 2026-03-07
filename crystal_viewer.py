@@ -670,19 +670,86 @@ class CrystalViewer:
         self.canvas.draw()
         
     def save_image(self):
-        """Export a clean rendered image: isometric, edge-only cube, opaque plane, info box."""
-        from tkinter.filedialog import asksaveasfilename
-        h, k, l   = self.current_miller
-        default   = f"crystal_{self.current_structure}_{h}{k}{l}.png"
-        path = asksaveasfilename(
-            defaultextension='.png',
-            filetypes=[('PNG image', '*.png'), ('SVG vector', '*.svg')],
-            initialfile=default,
-            title='Export render'
-        )
-        if not path:
-            return
-        self._do_export_render(path)
+        """Open a custom export dialog (avoids native dialog text-visibility bugs on Linux)."""
+        from tkinter.filedialog import askdirectory as _askdir
+
+        h, k, l = self.current_miller
+        stem    = f"crystal_{self.current_structure}_{h}{k}{l}"
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Export Render")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        # ── Format row ────────────────────────────────────────────────────
+        fmt_var = tk.StringVar(value='png')
+        ttk.Label(dlg, text="Format:", font=(FONT_FAMILY, 10, 'bold')).grid(
+            row=0, column=0, sticky='w', padx=14, pady=(14, 6))
+        fmt_frame = ttk.Frame(dlg)
+        fmt_frame.grid(row=0, column=1, columnspan=2, sticky='w', padx=6, pady=(14, 6))
+        for fmt in ('PNG', 'SVG'):
+            ttk.Radiobutton(fmt_frame, text=fmt, variable=fmt_var,
+                            value=fmt.lower(),
+                            command=lambda: _sync_ext()
+                            ).pack(side='left', padx=(0, 14))
+
+        # ── Filename row ──────────────────────────────────────────────────
+        ttk.Label(dlg, text="Filename:", font=(FONT_FAMILY, 10, 'bold')).grid(
+            row=1, column=0, sticky='w', padx=14, pady=4)
+        fname_var = tk.StringVar(value=f"{stem}.png")
+        ttk.Entry(dlg, textvariable=fname_var, width=32).grid(
+            row=1, column=1, columnspan=2, sticky='ew', padx=(6, 14), pady=4)
+
+        def _sync_ext():
+            base = fname_var.get().rsplit('.', 1)[0]
+            fname_var.set(f"{base}.{fmt_var.get()}")
+
+        # ── Save-to row ───────────────────────────────────────────────────
+        ttk.Label(dlg, text="Save to:", font=(FONT_FAMILY, 10, 'bold')).grid(
+            row=2, column=0, sticky='w', padx=14, pady=4)
+        folder_var = tk.StringVar(value=os.path.expanduser('~'))
+        ttk.Entry(dlg, textvariable=folder_var, width=26).grid(
+            row=2, column=1, sticky='ew', padx=(6, 4), pady=4)
+        ttk.Button(dlg, text="…", width=3, bootstyle='secondary-outline',
+                   command=lambda: folder_var.set(
+                       _askdir(parent=dlg, initialdir=folder_var.get()) or folder_var.get())
+                   ).grid(row=2, column=2, padx=(0, 14), pady=4)
+
+        # ── Buttons row ───────────────────────────────────────────────────
+        btn_frame = ttk.Frame(dlg)
+        btn_frame.grid(row=3, column=0, columnspan=3, sticky='e',
+                       padx=14, pady=(8, 14))
+        result = [None]
+
+        def _cancel():
+            dlg.destroy()
+
+        def _export():
+            fname = fname_var.get().strip()
+            if not fname:
+                messagebox.showwarning("Export", "Please enter a filename.", parent=dlg)
+                return
+            ext  = fmt_var.get()
+            base = fname.rsplit('.', 1)[0] if '.' in fname else fname
+            path = os.path.join(folder_var.get().strip(), f"{base}.{ext}")
+            result[0] = path
+            dlg.destroy()
+
+        ttk.Button(btn_frame, text="Cancel", bootstyle='secondary-outline',
+                   command=_cancel).pack(side='left', padx=(0, 8))
+        ttk.Button(btn_frame, text="Export", bootstyle='success',
+                   command=_export).pack(side='left')
+
+        dlg.columnconfigure(1, weight=1)
+        self.root.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width()  - 440) // 2
+        y = self.root.winfo_y() + (self.root.winfo_height() - 190) // 2
+        dlg.geometry(f"440x190+{x}+{y}")
+
+        self.root.wait_window(dlg)
+        if result[0]:
+            self._do_export_render(result[0])
 
     def _do_export_render(self, path):
         """Build and save a clean, self-contained render figure."""
@@ -1182,7 +1249,33 @@ class CrystalViewer:
                                        facecolor=color, alpha=0.9, 
                                        edgecolor='white', linewidth=2),
                                color='white', ha='center', va='center')
-    
+
+                    # ── Intercept markers on axes ──────────────────────────
+                    sc  = SCENE_DARK if self.scene_dark else SCENE_LIGHT
+                    a   = self.crystal.a
+                    ipts = []
+                    if h != 0:
+                        xi = a / h
+                        ipts.append((xi, 0.0, 0.0, f'{xi:.2f} Å', sc['axis_x']))
+                    if k != 0:
+                        yi = a / k
+                        ipts.append((0.0, yi, 0.0, f'{yi:.2f} Å', sc['axis_y']))
+                    if l != 0:
+                        zi = a / l
+                        ipts.append((0.0, 0.0, zi, f'{zi:.2f} Å', sc['axis_z']))
+                    for px, py, pz, lbl, ax_col in ipts:
+                        # glow halo
+                        self.ax.scatter(px, py, pz, c=color, s=320, marker='*',
+                                        edgecolors=ax_col, linewidth=2.5,
+                                        depthshade=False, zorder=10)
+                        # bright centre dot
+                        self.ax.scatter(px, py, pz, c='white', s=80, marker='o',
+                                        edgecolors='none', depthshade=False, zorder=11)
+                        off = a * 0.13
+                        self.ax.text(px + off, py + off, pz + off, lbl,
+                                     color=ax_col, fontsize=8, fontweight='bold',
+                                     ha='left', va='bottom')
+
     def draw_crystal_structure(self):
         """Draw the crystal structure; also populates adjacent cells when needed."""
         structure_data = self.crystal.get_structure(self.current_structure)
