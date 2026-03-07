@@ -1049,7 +1049,7 @@ class CrystalViewer:
         # ── HKL title — top-left ──────────────────────────────────────────────
         if _show_title:
             def _mi(v): return r'\overline{' + str(abs(v)) + '}' if v < 0 else str(v)
-            hkl_title = f'$({_mi(h)}\,{_mi(k)}\,{_mi(l)})$'
+            hkl_title = f'$({_mi(h)}\\,{_mi(k)}\\,{_mi(l)})$'
             fig.text(0.02, 0.97, hkl_title,
                      fontsize=18, fontweight='bold',
                      color=plane_col, va='top', ha='left', alpha=0.92)

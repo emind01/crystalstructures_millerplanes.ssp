@@ -18,6 +18,10 @@ env/
 .DS_Store
 Thumbs.db
 
+# Tests
+test_*.py
+.pytest_cache/
+
 # Editor
 .vscode/
 .idea/
