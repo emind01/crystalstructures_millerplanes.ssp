@@ -760,9 +760,10 @@ class CrystalViewer:
         h, k, l   = self.current_miller
         sc        = SCENE_DARK if self.scene_dark else SCENE_LIGHT
         bg        = sc['fig_bg']
-        fg        = '#e8e8f0' if self.scene_dark else '#1a1a2e'
-        edge_col  = '#b0aaee' if self.scene_dark else '#4a3faa'
-        plane_col = '#f5a623'   # amber — always distinct from blue cube edges
+        fg        = '#dde0f5' if self.scene_dark else '#1e1e2e'
+        # muted, sophisticated palette
+        edge_col  = '#7a7ab8' if self.scene_dark else '#6464a0'   # desaturated indigo
+        plane_col = '#4fd1c5' if self.scene_dark else '#2c9e97'   # soft teal (not raw amber)
 
         # ── helper: exact plane∩cube polygon via edge-intersection ───────────
         def _cell_plane_polygon(ox, oy, oz):
@@ -807,12 +808,26 @@ class CrystalViewer:
             return pts[np.argsort(angles)]
 
         # ── figure & axes ────────────────────────────────────────────────────
-        fig = _plt.figure(figsize=(10, 8), dpi=200, facecolor=bg)
+        fig = _plt.figure(figsize=(7, 6), dpi=200, facecolor=bg)
+
+        # subtle vertical gradient background
+        from matplotlib.colors import to_rgb as _to_rgb
+        _g_top = '#0c0c1e' if self.scene_dark else '#f4f4ff'
+        _g_bot = '#1c1836' if self.scene_dark else '#e6e6f4'
+        _t   = np.linspace(0, 1, 256)[:, None, None]
+        _rgb = np.ones((256, 1, 3))
+        for _ci, (_ct, _cb) in enumerate(zip(_to_rgb(_g_top), _to_rgb(_g_bot))):
+            _rgb[:, :, _ci] = _ct + _t[:, :, 0] * (_cb - _ct)
+        _axbg = fig.add_axes([0, 0, 1, 1])
+        _axbg.imshow(_rgb, aspect='auto', extent=[0, 1, 0, 1],
+                     transform=_axbg.transAxes, interpolation='bilinear')
+        _axbg.set_axis_off()
+
         ax  = fig.add_subplot(111, projection='3d', computed_zorder=False)
-        ax.set_facecolor(bg)
+        ax.set_facecolor('none')
         fig.patch.set_facecolor(bg)
         ax.view_init(elev=25, azim=35)
-        ax.dist = 8.5
+        ax.dist = 6.5
 
         # ── unit cells ───────────────────────────────────────────────────────
         unit_cells = [(0, 0, 0)]
@@ -840,9 +855,9 @@ class CrystalViewer:
                 [ox+a, oy+a, oz+a], [ox,   oy+a, oz+a],
             ])
             in_plane = (ox, oy, oz) in intersecting
-            lw    = 2.2 if in_plane else 1.4
-            alpha = 1.0 if in_plane else 0.65
-            ec    = ('#ffffff' if self.scene_dark else '#111111') if in_plane else edge_col
+            lw    = 1.8 if in_plane else 0.9
+            alpha = 0.95 if in_plane else 0.55
+            ec    = ('#e0e0ff' if self.scene_dark else '#222244') if in_plane else edge_col
 
             for i, j in edgedefs:
                 p1, p2 = verts[i], verts[j]
@@ -865,8 +880,8 @@ class CrystalViewer:
             ]
             ax.add_collection3d(P3D(
                 [[tuple(p) for p in f] for f in cube_faces],
-                alpha=0.07 if in_plane else 0.03,
-                facecolor='#2a2060' if self.scene_dark else '#dde0ff',
+                alpha=0.06 if in_plane else 0.02,
+                facecolor='#1e1848' if self.scene_dark else '#e8e8ff',
                 edgecolor='none'))
 
         # ── Miller plane — exact polygon per intersecting cell (no overhang) ─
@@ -877,10 +892,16 @@ class CrystalViewer:
                 if poly is not None:
                     plane_polys.append([tuple(p) for p in poly])
             if plane_polys:
-                # filled faces
+                outline_col = '#a0ede8' if self.scene_dark else '#1a7570'
                 ax.add_collection3d(P3D(plane_polys,
-                    facecolor=plane_col, edgecolor=plane_col,
-                    alpha=0.60, linewidth=2.0))
+                    facecolor=plane_col, edgecolor='none',
+                    alpha=0.42))
+                # anti-aliased polygon outline via explicit ax.plot loop
+                for _poly in plane_polys:
+                    _xs = [p[0] for p in _poly] + [_poly[0][0]]
+                    _ys = [p[1] for p in _poly] + [_poly[0][1]]
+                    _zs = [p[2] for p in _poly] + [_poly[0][2]]
+                    ax.plot(_xs, _ys, _zs, color=outline_col, lw=1.2, alpha=0.82)
 
         # ── Intercept markers on cube edges ───────────────────────────────────
         x_min_data = -a if h < 0 else -0.05
@@ -903,15 +924,15 @@ class CrystalViewer:
                 intercept_pts.append((0.0, 0.0, zi, f'z={zi:.2f}Å', sc['axis_z']))
 
         for px, py, pz, lbl, ax_col in intercept_pts:
-            # marker in axis color so it doesn't blend with the plane
-            ax.scatter(px, py, pz, c=ax_col, s=260, marker='P',
-                       edgecolors='white', linewidth=2.0, depthshade=False, zorder=10)
-            ax.scatter(px, py, pz, c='white', s=65, marker='o',
-                       edgecolors='none', depthshade=False, zorder=11)
+            ax.scatter(px, py, pz, c=ax_col, s=130, marker='o',
+                       edgecolors='white', linewidth=1.5, depthshade=False, zorder=10)
             offset = a * 0.10
             ax.text(px + offset, py + offset, pz + offset, lbl,
                     color=ax_col, fontsize=8.5, fontweight='bold',
-                    ha='left', va='bottom')
+                    ha='left', va='bottom',
+                    bbox=dict(boxstyle='round,pad=0.25',
+                              facecolor='#07071a' if self.scene_dark else '#f8f8ff',
+                              edgecolor=ax_col, linewidth=0.8, alpha=0.72))
 
         # ── Bravais atoms ─────────────────────────────────────────────────────
         structure_data = self.crystal.get_structure(self.current_structure)
@@ -919,58 +940,75 @@ class CrystalViewer:
             for pt, c, s in zip(structure_data['points'],
                                 structure_data['colors'],
                                 structure_data['sizes']):
+                # ambient-occlusion fake shadow projected onto cell floor
+                ax.scatter(pt[0]+ox, pt[1]+oy, oz,
+                           c='#000000', s=s * 2.2, alpha=0.07,
+                           edgecolors='none', depthshade=False, marker='o')
+                # soft glow halo behind each atom
+                ax.scatter(pt[0]+ox, pt[1]+oy, pt[2]+oz,
+                           c=c, s=s * 3.5, alpha=0.12,
+                           edgecolors='none', depthshade=False)
                 ax.scatter(pt[0]+ox, pt[1]+oy, pt[2]+oz,
                            c=c, s=s, alpha=0.95,
-                           edgecolors='black', linewidth=1.5, depthshade=True)
+                           edgecolors='#ffffff' if self.scene_dark else '#333333',
+                           linewidth=1.0, depthshade=True)
 
         # ── Axis arrows (X/Y/Z only, no grid) ────────────────────────────────
-        arrow_len = a * 0.85
+        # Arrows extend to 1.35a so tips and labels clear all corner atoms
+        arrow_len = a * 1.35
         for (dx, dy, dz), color, label in [
             ((arrow_len, 0, 0), sc['axis_x'], 'X'),
             ((0, arrow_len, 0), sc['axis_y'], 'Y'),
             ((0, 0, arrow_len), sc['axis_z'], 'Z'),
         ]:
             ax.quiver(0, 0, 0, dx, dy, dz,
-                      color=color, linewidth=2.2, alpha=0.9,
-                      arrow_length_ratio=0.20)
-            ax.text(dx*1.18, dy*1.18, dz*1.18, label,
-                    color=color, fontsize=11, fontweight='bold',
-                    ha='center', va='center')
+                      color=color, linewidth=2.0, alpha=0.9,
+                      arrow_length_ratio=0.14)
+            ax.text(dx * 1.14, dy * 1.14, dz * 1.14, label,
+                    color=color, fontsize=11, fontweight='normal',
+                    fontfamily='monospace',
+                    ha='center', va='center', alpha=0.9)
 
         # ── limits, aspect, hide decoration ──────────────────────────────────
         x_min = -a if h < 0 else -0.3
         y_min = -a if k < 0 else -0.3
         z_min = -a if l < 0 else -0.3
-        lim   = a + 0.4
+        lim   = a * 1.6   # extra headroom so axis labels/arrows don't get clipped
         ax.set_xlim([x_min, lim]);  ax.set_ylim([y_min, lim]);  ax.set_zlim([z_min, lim])
         ax.set_box_aspect([lim - x_min, lim - y_min, lim - z_min])
         for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
             pane.fill = False;  pane.set_edgecolor('none')
         ax.set_axis_off()
+        fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
+
+        # ── HKL title — top-left ──────────────────────────────────────────────
+        hkl_title = f'({h}\u0305 {k}\u0305 {l}\u0305)' if any(x < 0 for x in (h,k,l)) \
+                    else f'({h} {k} {l})'
+        fig.text(0.02, 0.97, hkl_title,
+                 fontsize=18, fontweight='bold', fontfamily='monospace',
+                 color=plane_col, va='top', ha='left', alpha=0.92)
 
         # ── Info box ──────────────────────────────────────────────────────────
         pi  = self.miller.get_plane_info(h, k, l)
         ic  = pi['intercepts']
-        def _fi(v): return '∞' if v == float('inf') else f'{v:.2f} Å'
+        def _fc(v): return ('     ∞' if v == float('inf') else f'{v:6.2f}')
 
-        hkl_str = f'({h} {k} {l})'
+        sep = '─' * 22
         lines = [
-            hkl_str,
-            f'd-spacing  {pi["d_spacing"]:.3f} Å',
-            f'a          {a:.2f} Å',
-            f'x-intercept  {_fi(ic["x_intercept"])}',
-            f'y-intercept  {_fi(ic["y_intercept"])}',
-            f'z-intercept  {_fi(ic["z_intercept"])}',
-            '─' * 22,
+            f'd  {pi["d_spacing"]:.3f} Å    a  {a:.2f} Å',
+            f'x {_fc(ic["x_intercept"])} Å  '
+            f'y {_fc(ic["y_intercept"])} Å  '
+            f'z {_fc(ic["z_intercept"])} Å',
+            sep,
             structure_data['name'],
-            f'Packing  {structure_data["packing_efficiency"]} %',
+            f'η  {structure_data["packing_efficiency"]:>4} %',
         ]
         fig.text(0.015, 0.015, '\n'.join(lines),
-                 fontsize=8.5, fontfamily='monospace', color=fg,
+                 fontsize=8, fontfamily='monospace', color=fg,
                  verticalalignment='bottom',
-                 bbox=dict(boxstyle='round,pad=0.7',
-                           facecolor='#0d0d1f' if self.scene_dark else '#f0f0f8',
-                           edgecolor=plane_col, linewidth=1.8, alpha=0.90))
+                 bbox=dict(boxstyle='round,pad=0.6',
+                           facecolor='#0a0a1a' if self.scene_dark else '#f4f4fb',
+                           edgecolor=edge_col, linewidth=1.2, alpha=0.88))
 
         # credit — bottom-right corner
         credit_fg = '#555570' if self.scene_dark else '#9090aa'
@@ -980,7 +1018,8 @@ class CrystalViewer:
 
         # ── save ──────────────────────────────────────────────────────────────
         ext = path.rsplit('.', 1)[-1].lower()
-        fig.savefig(path, dpi=200, bbox_inches='tight', facecolor=bg,
+        fig.savefig(path, dpi=200, bbox_inches='tight', pad_inches=0.05,
+                    facecolor=bg,
                     format=ext if ext in ('png', 'svg', 'pdf') else 'png')
         _plt.close(fig)
         messagebox.showinfo('Exported', f'Render saved:\n{path}')
@@ -1264,14 +1303,10 @@ class CrystalViewer:
                         zi = a / l
                         ipts.append((0.0, 0.0, zi, f'{zi:.2f} Å', sc['axis_z']))
                     for px, py, pz, lbl, ax_col in ipts:
-                        # outer ring in axis color
-                        self.ax.scatter(px, py, pz, c=ax_col, s=340, marker='P',
-                                        edgecolors='white', linewidth=2.0,
+                        self.ax.scatter(px, py, pz, c=ax_col, s=120, marker='o',
+                                        edgecolors='white', linewidth=1.5,
                                         depthshade=False, zorder=10)
-                        # bright centre dot
-                        self.ax.scatter(px, py, pz, c='white', s=70, marker='o',
-                                        edgecolors='none', depthshade=False, zorder=11)
-                        off = a * 0.13
+                        off = a * 0.12
                         self.ax.text(px + off, py + off, pz + off, lbl,
                                      color=ax_col, fontsize=8, fontweight='bold',
                                      ha='left', va='bottom')
