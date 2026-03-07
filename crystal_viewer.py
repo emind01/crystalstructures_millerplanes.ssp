@@ -49,6 +49,8 @@ class CrystalViewer:
         self.show_multiple_planes = False  # Default: single plane mode
         self.plane_alpha = 0.35             # Miller plane surface opacity
         self.scene_dark  = False             # 3-D scene theme (True=dark, False=light)
+        self._plane_artists   = []          # (surface, wireframe) tuples for opacity updates
+        self._intersect_cache = {}          # cache for _find_intersecting_cells results
 
         # 3-D interaction state
         self._cur_elev        = DEFAULT_VIEWING_ANGLES['elev']
@@ -518,13 +520,20 @@ class CrystalViewer:
         """Live-update plane opacity from the slider."""
         self.plane_alpha = float(val)
         self.alpha_label.configure(text=f"{int(float(val) * 100)}%")
-        self.update_visualization()
+        if self._plane_artists:
+            for surface, wireframe in self._plane_artists:
+                surface.set_alpha(self.plane_alpha)
+                wireframe.set_alpha(min(self.plane_alpha + 0.35, 0.95))
+            self.canvas.draw_idle()
+        else:
+            self.update_visualization()
 
     def _on_lattice_change(self, val):
         """Live-update lattice parameter a (physical cell size) from the slider."""
         a = round(float(val), 2)
         self.crystal.a = a
         self.miller.a  = a
+        self._intersect_cache.clear()
         self.lattice_a_label.configure(text=f"{a:.1f}Å")
         self.update_structure_info()
         self.update_visualization()
@@ -581,8 +590,7 @@ class CrystalViewer:
         
         self.update_visualization()
         self.update_plane_info()
-        self.update_plane_info()
-        
+
     def clear_all_planes(self):
         """Clear all active planes."""
         self.active_planes.clear()
@@ -1115,6 +1123,10 @@ class CrystalViewer:
     def _find_intersecting_cells(self, h, k, l):
         """Return list of (ox, oy, oz) cell origins where plane (hkl) passes through the cube."""
         a = self.crystal.a
+        key = (h, k, l, a)
+        if key in self._intersect_cache:
+            return self._intersect_cache[key]
+
         unit_cells = [(0, 0, 0)]
         if h < 0: unit_cells.append((-a, 0, 0))
         if k < 0: unit_cells.append((0, -a, 0))
@@ -1131,6 +1143,8 @@ class CrystalViewer:
                     for di in (0, 1) for dj in (0, 1) for dk in (0, 1)]
             if min(vals) <= a <= max(vals):
                 result.append((ox, oy, oz))
+
+        self._intersect_cache[key] = result
         return result
 
     def draw_unit_cell(self):
@@ -1257,6 +1271,7 @@ class CrystalViewer:
     
     def draw_miller_plane(self):
         """Draw Miller indices planes - single or multiple based on mode."""
+        self._plane_artists = []
         if not self.show_planes:
             return
             
@@ -1303,9 +1318,10 @@ class CrystalViewer:
                                              shade=True)
 
                 # Boundary wireframe — slightly more opaque than the fill
-                self.ax.plot_wireframe(X_masked, Y_masked, Z_masked,
+                wireframe = self.ax.plot_wireframe(X_masked, Y_masked, Z_masked,
                                      color=color, alpha=min(self.plane_alpha + 0.35, 0.95),
                                      linewidth=1.8, rstride=5, cstride=5)
+                self._plane_artists.append((surface, wireframe))
                 
                 # Only show detailed info in single plane mode
                 if not self.show_multiple_planes:
