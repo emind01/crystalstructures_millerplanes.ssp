@@ -7,11 +7,6 @@ Entry point. Sets TkAgg backend and launches the GUI.
 
 import os
 import sys
-import matplotlib
-
-matplotlib.use('TkAgg', force=True)
-
-from crystal_viewer import CrystalViewer
 
 
 def main():
@@ -20,6 +15,10 @@ def main():
         print("If you are on SSH, try: ssh -X user@host")
 
     try:
+        import matplotlib
+        matplotlib.use('TkAgg', force=True)
+        from crystal_viewer import CrystalViewer
+
         app = CrystalViewer()
         app.run()
     except ImportError as e:

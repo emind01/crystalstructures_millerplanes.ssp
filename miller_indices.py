@@ -6,7 +6,6 @@ Handles Miller indices plane calculations and visualization.
 """
 
 import numpy as np
-import math
 from config import PLANE_COLORS
 
 
@@ -169,39 +168,33 @@ class MillerIndices:
         
         return self.a / np.sqrt(h*h + k*k + l*l)
     
+    def describe_calculation(self, h, k, l):
+        """Format the cubic plane equation, intercepts, and spacing calculation."""
+        indices = (h, k, l)
+        if not any(indices):
+            return ''
+        terms = []
+        intercepts = []
+        for axis, index in zip('xyz', indices):
+            if not index:
+                continue
+            magnitude = str(abs(index)) if abs(index) != 1 else ''
+            sign = '−' if index < 0 else '+' if terms else ''
+            terms.append(f'{sign} {magnitude}{axis}'.strip())
+            intercepts.append(f'{axis} = a/({index}) = {self.a / index:.2f} Å')
+        equation = ' '.join(terms)
+        squared = ' + '.join(f'({index})²' if index < 0 else f'{index}²'
+                             for index in indices)
+        spacing = self.calculate_d_spacing(h, k, l)
+        return (f'{equation} = a = {self.a:.2f} Å\n'
+                + '\n'.join(intercepts)
+                + f'\nd = a/√({squared}) = {spacing:.3f} Å')
+
     def get_plane_family(self, h, k, l):
-        """
-        Determine the plane family notation with GCD normalization.
-        
-        Returns:
-            String representation of plane family
-        """
-        # UPDATED: Index normalization for plane family display
-        # Calculate GCD to normalize indices for family notation
-        gcd_value = self._calculate_gcd(abs(h), abs(k), abs(l))
-        if gcd_value > 1:
-            norm_h = h // gcd_value
-            norm_k = k // gcd_value  
-            norm_l = l // gcd_value
-        else:
-            norm_h, norm_k, norm_l = h, k, l
-        
-        # Convert to absolute values for family notation
-        abs_h, abs_k, abs_l = abs(norm_h), abs(norm_k), abs(norm_l)
-        
-        if abs_h == abs_k == abs_l and norm_h != 0:
-            # Cubic family like {111}
-            return f"{{{abs_h} {abs_k} {abs_l}}}"
-        elif (abs_h == abs_k and abs_l == 0) or (abs_h == abs_l and abs_k == 0) or (abs_k == abs_l and abs_h == 0):
-            # Families like {110}
-            return f"{{{max(abs_h, abs_k, abs_l)}{min(abs_h, abs_k, abs_l) if min(abs_h, abs_k, abs_l) > 0 else max(abs_h, abs_k, abs_l) if min(abs_h, abs_k, abs_l) == 0 else 0}0}}"
-        elif (abs_h > 0 and abs_k == 0 and abs_l == 0) or (abs_k > 0 and abs_h == 0 and abs_l == 0) or (abs_l > 0 and abs_h == 0 and abs_k == 0):
-            # Families like {100}
-            return f"{{100}}"
-        else:
-            # General case - show normalized indices
-            return f"({norm_h} {norm_k} {norm_l})"
-    
+        """Return the symmetry-equivalent family for a cubic plane."""
+        indices = sorted((abs(h), abs(k), abs(l)), reverse=True)
+        return '{' + ' '.join(map(str, indices)) + '}'
+
     def get_plane_description(self, h, k, l):
         """
         Get descriptive information about the plane.
@@ -266,17 +259,48 @@ class MillerIndices:
     def get_lattice_parameter(self):
         """Get current lattice parameter."""
         return self.a
-    
-    def _calculate_gcd(self, a, b, c):
-        """
-        Calculate the Greatest Common Divisor of three integers.
-        Used for index normalization in plane family notation.
-        """
-        def gcd_two(x, y):
-            while y:
-                x, y = y, x % y
-            return x
-        
-        if a == 0 and b == 0 and c == 0:
-            return 1
-        return gcd_two(gcd_two(a, b), c)
+
+    def cell_plane_polygon(self, h, k, l, origin):
+        """Return ordered polygon vertices where plane hx+ky+lz=a cuts the cube."""
+        a = self.a
+        ox, oy, oz = origin
+        cv = np.array([
+            [ox,   oy,   oz  ], [ox+a, oy,   oz  ],
+            [ox+a, oy+a, oz  ], [ox,   oy+a, oz  ],
+            [ox,   oy,   oz+a], [ox+a, oy,   oz+a],
+            [ox+a, oy+a, oz+a], [ox,   oy+a, oz+a],
+        ])
+        edge_pairs = [(0,1),(1,2),(2,3),(3,0),
+                      (4,5),(5,6),(6,7),(7,4),
+                      (0,4),(1,5),(2,6),(3,7)]
+        pts = []
+        for i, j in edge_pairs:
+            s = cv[i]
+            d = cv[j] - cv[i]
+            dn = h*d[0] + k*d[1] + l*d[2]
+            if abs(dn) < 1e-9:
+                continue
+            t = (a - h*s[0] - k*s[1] - l*s[2]) / dn
+            if -1e-7 <= t <= 1+1e-7:
+                pts.append(s + np.clip(t, 0, 1) * d)
+        if len(pts) < 3:
+            return None
+        pts = np.array(pts)
+        # deduplicate near-by points
+        unique = [pts[0]]
+        for p in pts[1:]:
+            if all(np.linalg.norm(p - u) > 1e-8 for u in unique):
+                unique.append(p)
+        if len(unique) < 3:
+            return None
+        pts = np.array(unique)
+        # sort by angle around centroid in the plane
+        normal = np.array([float(h), float(k), float(l)])
+        normal /= np.linalg.norm(normal)
+        ref = np.array([1,0,0]) if abs(normal[0]) < 0.9 else np.array([0,1,0])
+        u = np.cross(normal, ref)
+        u /= np.linalg.norm(u)
+        v = np.cross(normal, u)
+        c = pts.mean(axis=0)
+        angles = [np.arctan2(float(np.dot(p-c, v)), float(np.dot(p-c, u))) for p in pts]
+        return pts[np.argsort(angles)]

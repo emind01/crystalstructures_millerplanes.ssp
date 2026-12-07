@@ -7,14 +7,59 @@ Central configuration file for the Crystal Structure Visualizer.
 
 # Visualization settings
 DEFAULT_LATTICE_PARAMETER = 3.0
-DEFAULT_VIEWING_LIMIT = 6.5
-DEFAULT_VIEWING_ANGLES = {'elev': 20, 'azim': 45}
+VIEWING_MARGIN = 1.4
 
 # GUI settings - Modern responsive design
-WINDOW_SIZE = "1500x1000"
+WINDOW_SIZE = "1180x760"
 FIGURE_SIZE = (12, 9)
 DPI = 120
-MIN_WINDOW_SIZE = (1200, 800)
+MIN_WINDOW_SIZE = (780, 540)
+
+# Desktop workspace palette used by ttkbootstrap.
+WORKSPACE_DARK = {
+    'primary': '#28685e',
+    'secondary': '#344151',
+    'success': '#50a383',
+    'info': '#70afdc',
+    'warning': '#e9bc73',
+    'danger': '#ef8484',
+    'light': '#dce7f3',
+    'dark': '#101720',
+    'bg': '#18212d',
+    'fg': '#e7edf4',
+    'selectbg': '#355f68',
+    'selectfg': '#f7fffd',
+    'border': '#354557',
+    'inputfg': '#e7edf4',
+    'inputbg': '#232f3e',
+    'active': '#2c3b4d',
+}
+
+WORKSPACE_LIGHT = {
+    'primary': '#176a62',
+    'secondary': '#64748b',
+    'success': '#287950',
+    'info': '#306891',
+    'warning': '#946018',
+    'danger': '#ad4248',
+    'light': '#e9eff3',
+    'dark': '#243344',
+    'bg': '#f7f9fb',
+    'fg': '#243344',
+    'selectbg': '#dbeeea',
+    'selectfg': '#15524c',
+    'border': '#cad6df',
+    'inputfg': '#243344',
+    'inputbg': '#ffffff',
+    'active': '#e8eff4',
+}
+
+CAMERA_VIEWS = {
+    'Isometric': (35.2643897, 45),
+    'XY': (90, -90),
+    'XZ': (0, -90),
+    'YZ': (0, 0),
+}
 
 # Dark theme color palette — VS Code / Adobe CC inspired
 MODERN_COLORS = {
@@ -179,12 +224,12 @@ MILLER_PLANE_CATEGORIES = {
 
 # 3-D scene presets (dark / light)
 SCENE_DARK = {
-    'fig_bg':      '#13131f',
-    'ax_bg':       '#13131f',
-    'pane_bg':     '#1a1a30',
-    'pane_edge':   '#2e2e4e',
+    'fig_bg':      '#101720',
+    'ax_bg':       '#101720',
+    'pane_bg':     '#182433',
+    'pane_edge':   '#405064',
     'pane_alpha':  0.55,
-    'tick_color':  '#808098',
+    'tick_color':  '#aab9ca',
     'grid_color':  '#2e2e52',
     'axis_x':      '#ff6b6b',
     'axis_y':      '#6bffaa',
@@ -194,10 +239,10 @@ SCENE_DARK = {
     'label_z':     '#70b8ff',
 }
 SCENE_LIGHT = {
-    'fig_bg':      '#f5f5f5',
-    'ax_bg':       '#f5f5f5',
-    'pane_bg':     '#e8eaf0',
-    'pane_edge':   '#b0b4c8',
+    'fig_bg':      '#fbfcfd',
+    'ax_bg':       '#fbfcfd',
+    'pane_bg':     '#edf2f6',
+    'pane_edge':   '#c6d2dd',
     'pane_alpha':  0.70,
     'tick_color':  '#444466',
     'grid_color':  '#c0c4d8',
